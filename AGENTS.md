@@ -126,3 +126,8 @@
 - Provide a concise handoff for a new chat containing the project, repository, branch, latest commit, completed work, test results, outstanding failures, and next priorities.
 - Preserve important technical decisions and approved UI designs.
 - Make the handoff detailed enough to continue development without repeating earlier work.
+
+
+## Shared Quick4 verification standard
+
+Use [the pinned repository standard](https://github.com/skellyruno/quick4/blob/e805e0724ac71ddf58d048eaf4817a8f5660dc99/docs/REPOSITORY_STANDARD.md) for plugin development. Generated plugin projects should include the repository-local Quick4 contract and an opt-in native adapter. Preserve framework-specific build and DSP architecture; do not claim generated projects pass until real builds and captures are verified. Reuse verified offline JUCE/dependencies and build caches; run real UI capture, inspect, repair and recapture, DSP A/B, state compatibility, timing and Windows host evidence. Keep production workflows and existing project rules intact. Staged rollout is not native or release approval.
