@@ -1,0 +1,3 @@
+# Skell Relay bridge (experimental)
+
+This optional, read-only adapter uses the existing SkellLang RelaySession contract. The embedding host must provision the session securely, bind its authenticated peer to an owner-approved authorization policy, and explicitly opt in. `forge.describe` is the only allowed request and accepts an empty payload. No paths, source text, tool execution, builds, file reads, key handling or environment discovery are exposed. This is an integration API, not a deployed service or IDE UI. The transport stub tests validate behavior, not cryptography. Use the pinned SkellLang Relay revision after its CI and security review; do not enable for real secrets before independent review. Ordinary Forge has no additional dependencies or behavioral change.
