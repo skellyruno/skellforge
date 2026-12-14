@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from skellforge.factory_core_chain import generate,CORE_REV
+from skellforge.factory_core_chain import generate,CORE_REV,FLANG_REV
 
 BASE=Path(__file__).resolve().parents[1]
 def spec():return json.loads((BASE/'examples'/'forge-core-channel.json').read_text())
@@ -28,32 +28,36 @@ class Schema(unittest.TestCase):
     def test_invalid(self):
         for val in (True,float('nan'),float('inf'),1000):
             with self.assertRaises(ValueError):generate(single('gain',{'db':val}))
-        with self.assertRaises(ValueError):generate(single('delay',{}))
+        with self.assertRaises(ValueError):generate(single('delay',{'time':0}))
         with self.assertRaises(ValueError):generate(single('pitch',{'formant':1}))
         s=spec();s['chain'].append(s['chain'][0])
         with self.assertRaises(ValueError):generate(s)
 
-@unittest.skipUnless(os.environ.get('SKELLCORE_SOURCE'),'Requires exact local SkellCore checkout')
+@unittest.skipUnless(os.environ.get('SKELLCORE_SOURCE') and os.environ.get('SKELLFLANG_SOURCE'),'Requires exact local SkellCore and SkellFlang checkouts')
 class Compiled(unittest.TestCase):
     def test_actual_backends(self):
         root=Path(os.environ['SKELLCORE_SOURCE'])
         rev=subprocess.check_output(['git','-C',str(root),'rev-parse','HEAD'],text=True).strip()
         self.assertEqual(rev,CORE_REV)
         include=root/'SkellCore'/'include'
+        flang=Path(os.environ['SKELLFLANG_SOURCE'])
+        self.assertEqual(subprocess.check_output(['git','-C',str(flang),'rev-parse','HEAD'],text=True).strip(),FLANG_REV)
         compilers=[x for x in ('g++','clang++') if shutil.which(x)]
         self.assertTrue(compilers)
         fixtures=[('chain',spec()),('gain',single('gain',{'db':0})),
                   ('comp',single('compressor',{'amount':1,'threshold':-24,'ratio':4,'attack':3,'release':80})),
                   ('shelf',single('low-shelf',{'db':6,'frequency':200})),
                   ('reverb',single('reverb',{'mix':1,'decay':1})),
-                  ('pitch',single('pitch',{'speed':25,'mix':0}))]
+                  ('pitch',single('pitch',{'speed':25,'mix':0})),
+                  ('delay',single('delay',{'time':100,'feedback':.5,'mix':1})),
+                  ('chorus',single('chorus',{'mix':1,'speed':.4,'depth':.65,'spread':.8}))]
         with tempfile.TemporaryDirectory() as tmp:
             for name,s in fixtures:
                 source,m=generate(s);src=Path(tmp)/'graph.cpp';src.write_text(source)
                 for compiler in compilers:
                     with self.subTest(fixture=name,compiler=compiler):
                         lib=Path(tmp)/(name+compiler+'.so')
-                        subprocess.run([compiler,'-std=c++17','-O2','-fno-fast-math','-ffp-contract=off','-shared','-fPIC','-I',str(include),str(src),'-o',str(lib)],check=True)
+                        subprocess.run([compiler,'-std=c++17','-O2','-fno-fast-math','-ffp-contract=off','-shared','-fPIC','-I',str(include),'-I',str(flang/'Source'),str(src),'-o',str(lib)],check=True)
                         d=c.CDLL(str(lib))
                         d.forge_core_create.argtypes=[c.c_double];d.forge_core_create.restype=c.c_void_p
                         d.forge_core_destroy.argtypes=[c.c_void_p];d.forge_core_destroy.restype=None
@@ -70,7 +74,7 @@ class Compiled(unittest.TestCase):
                                     self.assertTrue(latency>0 if name=='pitch' else latency==0)
                                     frames=rate//2
                                     signal=[0.]*frames
-                                    if name=='reverb':signal[0]=.5
+                                    if name in ('reverb','delay'):signal[0]=.5
                                     elif name=='pitch':signal[100]=.5
                                     elif name=='comp':signal=[.5]*frames
                                     else:
@@ -92,6 +96,17 @@ class Compiled(unittest.TestCase):
                                         self.assertGreater(sum(x*x for x in a[rate//50:]),1e-5)
                                         self.assertGreater(sum(x*x for x in b),1e-5)
                                         self.assertEqual(a[0],0.)
+                                    if name=='delay':
+                                        tap=rate//10
+                                        self.assertAlmostEqual(a[tap],.5,delta=1e-6)
+                                        self.assertAlmostEqual(a[2*tap],.25,delta=1e-6)
+                                        self.assertAlmostEqual(a[3*tap],.125,delta=1e-6)
+                                        self.assertTrue(all(x==0 for x in b))
+                                        self.assertTrue(all(x==0 for x in a[:tap-2]))
+                                    if name=='chorus':
+                                        self.assertGreater(sum(x*x for x in a[rate//20:]),.001)
+                                        self.assertGreater(sum(abs(x-y) for x,y in zip(a,signal)),.1)
+                                        self.assertTrue(all(x==0 for x in b))
                                     if name=='pitch':
                                         self.assertLess(100+latency,frames)
                                         self.assertAlmostEqual(a[100+latency],.5,delta=1e-6)

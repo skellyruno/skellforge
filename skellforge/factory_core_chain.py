@@ -14,6 +14,7 @@ from .factory_identity import canonical_uuid, class_ids, parameter_id
 from .factory_v2 import token
 
 CORE_REV = '6d3fd06b82225ab8f831510b7e46e7349526bcc6'
+FLANG_REV = '029d888a9efc80ddb1653b7d8053ae5d45fb8fdb'
 # Physical min/max/default/unit. No unsupported controls are advertised.
 COMPONENTS = {
     'gain': {'db': (-60.,24.,0.,'dB')},
@@ -23,6 +24,9 @@ COMPONENTS = {
     'low-shelf': {'frequency': (20.,2000.,115.,'Hz'), 'db': (-12.,12.,0.,'dB')},
     'high-shelf': {'frequency': (1000.,20000.,8200.,'Hz'), 'db': (-12.,12.,0.,'dB')},
     'reverb': {'decay': (.15,20.,2.5,'s'), 'damping': (0.,.98,.3,'ratio'), 'mix': (0.,1.,.25,'ratio')},
+    'delay': {'time': (10.,1000.,200.,'ms'), 'feedback': (-.8,.8,.25,'ratio'), 'mix': (0.,1.,.3,'ratio')},
+    'chorus': {'speed': (.04,5.12,.4,'Hz'), 'depth': (0.,1.,.45,'ratio'),
+               'spread': (0.,1.,.5,'ratio'), 'mix': (0.,1.,.35,'ratio')},
     'pitch': {'speed': (0.,200.,25.,'ms'), 'amount': (0.,1.,1.,'ratio'), 'mix': (0.,1.,1.,'ratio')},
 }
 # Attack/release are creation-time settings: the existing compressor prepare()
@@ -32,6 +36,7 @@ ADAPTERS = r'''
 #include <SkellCore/Core.h>
 #include <SkellCore/backends/master/MasteringEngine.h>
 #include <SkellCore/backends/SkellyTuneBackend.h>
+#include <FlangDSP.h>
 #include <array>
 #include <algorithm>
 #include <cmath>
@@ -102,6 +107,50 @@ struct Reverb {
         return {f[0]+w*(y[0]-f[0]),f[1]+w*(y[1]-f[1])};
     }
 };
+// Uses the existing fractional-delay primitive, not the private Skellay DSP.
+struct Echo {
+    std::array<skellflang::Delay,2> lines;
+    Smooth delaySamples,fb,wet;double rate=48000.;
+    void prepare(double r,double time,double feedback,double mix){
+        rate=r;for(auto& line:lines)line.prepare(r,1.001);
+        delaySamples.prepare(r,20.,time*r*.001);fb.prepare(r,15.,feedback);wet.prepare(r,15.,mix);
+    }
+    void time(double v)noexcept{delaySamples.setTarget(v*rate*.001);}
+    void feedback(double v)noexcept{fb.setTarget(v);}
+    void mix(double v)noexcept{wet.setTarget(v);}
+    Frame process(Frame f)noexcept{
+        const double lag=delaySamples.next(),g=fb.next(),w=wet.next();
+        for(unsigned c=0;c<2;++c){
+            const double delayed=lines[c].read(lag);
+            lines[c].write(narrow(f[c]+g*delayed));
+            f[c]+=w*(delayed-f[c]);
+        }
+        return f;
+    }
+};
+// Exact existing SkellFlang chorus engine; no duplicate modulation algorithm.
+// EngineBank prepares all its modes. Memory optimization is a separate gate.
+struct Chorus {
+    skellflang::EngineBank engine;
+    skellflang::ControlSmoother smoother;
+    skellflang::Controls target;
+    Smooth wet;
+    void prepare(double r,double speed,double depth,double spread,double mix){
+        engine.prepare(r);smoother.prepare(r);wet.prepare(r,15.,mix);
+        target.mode=0;target.order=3;target.feedback=0.f;target.cross=0.f;
+        this->speed(speed);this->depth(depth);this->spread(spread);
+        (void)smoother.next(target);
+    }
+    void speed(double v)noexcept{target.speed=static_cast<float>(std::clamp(std::log2(v/.04)/7.,0.,1.));}
+    void depth(double v)noexcept{target.depth=static_cast<float>(v);}
+    void spread(double v)noexcept{target.spread=static_cast<float>(v);}
+    void mix(double v)noexcept{wet.setTarget(v);}
+    Frame process(Frame f)noexcept{
+        const auto control=smoother.next(target);
+        const auto y=engine.process(0,narrow(f[0]),narrow(f[1]),control);
+        const double w=wet.next();return {f[0]+w*(y[0]-f[0]),f[1]+w*(y[1]-f[1])};
+    }
+};
 struct Pitch {
     skellcore::backends::SkellyTuneBackend engine;
     skelly::Parameters p{};
@@ -120,7 +169,7 @@ struct Pitch {
 };
 '''
 TYPES = {'gain':'Gain','compressor':'Compressor','low-shelf':'Shelf<false>',
-         'high-shelf':'Shelf<true>','reverb':'Reverb','pitch':'Pitch'}
+         'high-shelf':'Shelf<true>','reverb':'Reverb','delay':'Echo','chorus':'Chorus','pitch':'Pitch'}
 
 
 def generate(spec):
@@ -161,7 +210,7 @@ def generate(spec):
     proc,ctrl=class_ids(product,variant)
     manifest={'schema':1,'source_kind':'pinned_skellcore_frame_chain','product_uuid':product,'variant':variant,
               'processor_fuid':proc,'controller_fuid':ctrl,'skellcore_revision':CORE_REV,
-              'parameters':params,'creation_settings':static,'channels':2,'supported_rates':[8000,192000],
+              'skellflang_revision':FLANG_REV,'parameters':params,'creation_settings':static,'channels':2,'supported_rates':[8000,192000],
               'latency_contract':'runtime sum of backend declared latency; serial only',
               'host_automation_verified':False,'vst3_export_verified':False}
     manifest['contract_sha256']=hashlib.sha256(json.dumps(manifest,sort_keys=True,separators=(',',':')).encode()).hexdigest()

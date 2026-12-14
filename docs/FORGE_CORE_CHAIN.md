@@ -9,7 +9,7 @@ python -m skellforge.factory_core_chain --spec examples/forge-core-channel.json 
 
 Qualification requires the exact local SkellCore checkout:
 ```sh
-SKELLCORE_SOURCE=/path/to/skellcore-vst-template python -m unittest discover -s tests -p test_factory_core_chain.py -v
+SKELLCORE_SOURCE=/path/to/skellcore-vst-template SKELLFLANG_SOURCE=/path/to/skell-flang-vst python -m unittest discover -s tests -p test_factory_core_chain.py -v
 ```
 
-The ABI is deliberately different from the scalar graph and only admits 8–192 kHz; never attach it to the zero-latency pilot without a host adapter that negotiates actual latency, queues automation and handles supported rates. Delay and chorus require existing engine integration or separately qualified new components. No production plugin migration.
+The ABI is deliberately different from the scalar graph and only admits 8–192 kHz; never attach it to the zero-latency pilot without a host adapter that negotiates actual latency, queues automation and handles supported rates. The follow-up adds the existing SkellFlang fractional-delay primitive and exact chorus mode from pinned revision 029d888a9efc80ddb1653b7d8053ae5d45fb8fdb. The echo adapter is a new bounded feedback chain around that primitive, not Skellay; private Skellay source is untouched. Chorus prepares the full EngineBank, so per-instance memory and sustained CPU qualification remain outstanding. Echo delay-time movement can intentionally pitch-shift the wet signal. Both have smoothed wet mix. No production plugin migration.

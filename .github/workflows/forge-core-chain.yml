@@ -21,10 +21,17 @@ jobs:
           ref: 6d3fd06b82225ab8f831510b7e46e7349526bcc6
           path: references/skellcore
           persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: skellyruno/skell-flang-vst
+          ref: 029d888a9efc80ddb1653b7d8053ae5d45fb8fdb
+          path: references/skellflang
+          persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - name: Generate and compile actual pinned DSP components
         env:
           SKELLCORE_SOURCE: ${{ github.workspace }}/references/skellcore
+          SKELLFLANG_SOURCE: ${{ github.workspace }}/references/skellflang
         run: python -m unittest discover -s tests -p test_factory_core_chain.py -v
