@@ -1,0 +1,35 @@
+name: Forge original DSP algorithm battles
+on:
+  pull_request:
+    paths:
+      - 'skellforge/factory_lab.py'
+      - 'tests/test_factory_lab.py'
+      - '.github/workflows/forge-lab.yml'
+concurrency:
+  group: forge-lab-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  compiled-battle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          repository: skellyruno/skellcore-vst-template
+          ref: 6d3fd06b82225ab8f831510b7e46e7349526bcc6
+          path: references/skellcore
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Compile and compare original algorithms and existing reference
+        env:
+          SKELLCORE_SOURCE: ${{ github.workspace }}/references/skellcore
+          FORGE_LAB_REPORT: forge-lab-report.json
+        run: python -m unittest discover -s tests -p test_factory_lab.py -v
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Forge-original-DSP-battle-report
+          path: forge-lab-report.json
+          if-no-files-found: error
