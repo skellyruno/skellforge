@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import uuid
 from pathlib import Path
 from .factory_identity import canonical_uuid
 from .factory_v2 import token
@@ -16,16 +17,34 @@ ALIASES={'pitch correction':'pitch','tune':'pitch','bell eq':'bell-eq','eq':'bel
          'low shelf':'low-shelf','high shelf':'high-shelf'}
 DEFAULT_ORIGINAL={'bell-eq':'tpt','compressor':'peak','saturation':'adaa'}
 NUM=r'[+-]?(?:\d+(?:\.\d+)?|\.\d+)'
+VOCAL_RECIPE=('Build a vocal suite: tune = pitch correction (speed 15 ms); '
+              'presence = bell eq (frequency 2.5 kHz, gain 2.5 dB, q .8x); '
+              'dynamics = compressor (threshold -24 dB, ratio 4x); '
+              'color = saturation (drive 1.7x); ensemble = chorus (mix 15%); '
+              'echo = delay (time 120 ms, mix 12%); space = reverb (decay 1.5 s, mix 18%)')
 def parse(text,product,variant='live-dev'):
     if not isinstance(text,str) or len(text)>8192:raise ValueError('Invalid prompt length')
-    m=re.fullmatch(r'(?:build|create|make)\s+(?:an?\s+)?(?:stereo\s+)?(?:vocal suite|effect chain|plugin)\s*:\s*(.+)',text.strip(),re.I|re.S)
+    text=text.strip()
+    if re.fullmatch(r'(?:build|create|make)\s+(?:a\s+)?(?:stereo\s+)?vocal suite[.!]?',text,re.I):
+        text=VOCAL_RECIPE
+    m=re.fullmatch(r'(?:build|create|make)\s+(?:an?\s+)?(?:stereo\s+)?(?:vocal suite|effect chain|plugin)\s*(?::|\s+with\s+)\s*(.+)',text,re.I|re.S)
     if not m:raise ValueError('Expected: Build a vocal suite: name = effect (parameter value); ...')
-    nodes=[]
-    for part in m[1].rstrip('.').split(';'):
-        item=re.fullmatch(r'\s*([a-z][a-z0-9_-]{0,63})\s*=\s*([a-z][a-z -]*?)(?:\s*\(([^()]*)\))?\s*',part,re.I)
+    nodes=[];seen=set()
+    # Split delimiters only outside parameter lists. No ignored trailing prose.
+    parts=re.split(r';|,(?![^()]*\))|\s+and\s+(?![^()]*\))',m[1].rstrip('.'),flags=re.I)
+    for part in parts:
+        item=re.fullmatch(r'\s*(?:([a-z][a-z0-9_-]{0,63})\s*=\s*)?([a-z][a-z -]*?)(?:\s*\(([^()]*)\))?\s*',part,re.I)
         if not item:raise ValueError('Unsupported stage: '+part)
-        name=token(item[1].lower());label=item[2].lower().strip()
+        label=item[2].lower().strip()
         kind=ALIASES.get(label,label)
+        if item[1]:
+            name=token(item[1].lower())
+        else:
+            name=token(kind);i=2
+            while name in seen:
+                name=token(kind+'-'+str(i));i+=1
+        if name in seen:raise ValueError('Duplicate stage: '+name)
+        seen.add(name)
         if kind in DEFAULT_ORIGINAL:
             candidate=DEFAULT_ORIGINAL[kind];origin='original-live';fields=CONTROLS[kind,candidate]
         elif kind in COMPONENTS:
@@ -67,10 +86,10 @@ def compile_prompt(text,product,variant='live-dev'):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--prompt',required=True);p.add_argument('--product',required=True);p.add_argument('--out',type=Path,required=True)
+    p.add_argument('--prompt',required=True);p.add_argument('--product',help='Existing product UUID; omit only when creating a new identity');p.add_argument('--out',type=Path,required=True)
     a=p.parse_args()
     try:
-        files,m,spec=compile_prompt(a.prompt,a.product)
+        files,m,spec=compile_prompt(a.prompt,a.product or str(uuid.uuid4()))
         a.out.mkdir()
         for name,s in files.items():(a.out/name).write_text(s,encoding='utf-8',newline='\n')
         for name,obj in [('manifest.json',m),('project.json',spec)]:

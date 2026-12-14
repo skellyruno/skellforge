@@ -12,6 +12,7 @@ on:
       - 'skellforge/factory_live.py'
       - 'skellforge/factory_live_prompt.py'
       - 'tests/test_factory_live_prompt.py'
+      - 'tests/test_factory_live_optimized.py'
       - '.github/workflows/forge-lab.yml'
 concurrency:
   group: forge-lab-${{ github.event.pull_request.number }}
@@ -34,7 +35,14 @@ jobs:
       - name: Qualify text-generated adjustable original DSP
         env:
           FORGE_LIVE_TEST: '1'
-        run: python -m unittest discover -s tests -p test_factory_live_prompt.py -v
+        run: |
+          python -m unittest discover -s tests -p test_factory_live_prompt.py -v
+          python -m unittest discover -s tests -p test_factory_live_optimized.py -v
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Forge-adjustable-DSP-optimization-report
+          path: forge-live-report.json
+          if-no-files-found: error
       - name: Compile and compare original algorithms and existing reference
         env:
           SKELLCORE_SOURCE: ${{ github.workspace }}/references/skellcore

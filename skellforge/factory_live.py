@@ -106,7 +106,54 @@ template<class T> int render(void* p,const T* const* in,T* const* out,std::size_
 extern "C" int forge_core_process32(void* p,const float* const* in,float* const* out,std::size_t n)noexcept{return render(p,in,out,n);}
 extern "C" int forge_core_process64(void* p,const double* const* in,double* const* out,std::size_t n)noexcept{return render(p,in,out,n);}
 '''
-def generate(product,node):
+
+def optimized_cpp():
+    source=CPP
+    def replace(old,new):
+        nonlocal source
+        if source.count(old)!=1:raise RuntimeError('Live optimization baseline changed')
+        source=source.replace(old,new)
+    replace('    unsigned tick=0;', '''    unsigned tick=0;
+    double lastF=-1.,lastG=-99.,lastQ=-1.;
+    double lastAttack=-1.,lastRelease=-1.,attackPole=0.,releasePole=0.;
+    double gainAttack=0.,gainRelease=0.;
+    double lastDrive=-1.,normal=1.;
+    std::array<double,2> previousIntegral{};
+    std::array<bool,2> integralValid{};''')
+    replace('        if constexpr(kind==0)updateEq();','''        if constexpr(kind==0)updateEq();
+        if constexpr(kind==1){
+            gainAttack=-std::expm1(-1000./(rate*3.));
+            gainRelease=-std::expm1(-1000./(rate*70.));
+        }''')
+    replace('        const auto A=std::pow(10.,controls[1].value/40.);','''        const auto db=controls[1].value,q=controls[2].value;
+        if(f==lastF&&db==lastG&&q==lastQ)return;
+        lastF=f;lastG=db;lastQ=q;
+        const auto A=std::pow(10.,db/40.);''')
+    replace('            const auto ms=peak>env?controls[2].value:controls[3].value;\n            const auto a=-std::expm1(-1000./(rate*ms));','''            const bool rising=peak>env;
+            const auto ms=rising?controls[2].value:controls[3].value;
+            auto& cachedMs=rising?lastAttack:lastRelease;
+            auto& cachedPole=rising?attackPole:releasePole;
+            if(ms!=cachedMs){cachedMs=ms;cachedPole=-std::expm1(-1000./(rate*ms));}
+            const auto a=cachedPole;''')
+    replace('            gain+=(-std::expm1(-1000./(rate*(target<gain?3.:70.))))*(target-gain);',
+            '            gain+=(target<gain?gainAttack:gainRelease)*(target-gain);')
+    replace('            const auto drive=controls[0].value,norm=std::tanh(drive);','''            const auto drive=controls[0].value;
+            if(drive!=lastDrive){
+                lastDrive=drive;normal=std::tanh(drive);integralValid.fill(false);
+            }
+            const auto norm=normal;''')
+    replace('                f[c]=std::abs(d)<1e-5?std::tanh(drive*(x+p)*.5)/norm:(integral(x)-integral(p))/d;', '''                if(std::abs(d)<1e-5){
+                    f[c]=std::tanh(drive*(x+p)*.5)/norm;
+                    if(x!=p)integralValid[c]=false;
+                }else{
+                    const auto now=integral(x);
+                    const auto before=integralValid[c]?previousIntegral[c]:integral(p);
+                    f[c]=(now-before)/d;
+                    previousIntegral[c]=now;integralValid[c]=true;
+                }''')
+    return source
+
+def generate(product,node,*,optimized=True):
     name=token(node['id']);key=(node['kind'],node['candidate'])
     if key not in CONTROLS:raise ValueError('No adjustable original candidate for '+str(key))
     fields=CONTROLS[key];values=node['values']
@@ -124,5 +171,5 @@ def generate(product,node):
     source+=f'constexpr unsigned count={len(params)}u;\n'
     for field,member,typ in (('id','ids','std::uint32_t'),('minimum','minimum','double'),('maximum','maximum','double'),('default','defaults','double')):
         source+=f'constexpr {typ} {member}[]={{'+','.join(repr(p[field]) for p in params)+'};\n'
-    return source+CPP,{'schema':1,'origin':'forge-independent-adjustable','parameters':params,'creation_settings':[],
-                       'smoothing_ms':15,'release_qualified':False}
+    return source+(optimized_cpp() if optimized else CPP),{'schema':1,'origin':'forge-independent-adjustable','parameters':params,'creation_settings':[],
+                       'smoothing_ms':15,'optimization':'cached-exact' if optimized else 'reference','release_qualified':False}

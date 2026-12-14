@@ -1,3 +1,8 @@
 # Interactive original research and named prompt compiler
 
 New opt-in original-live strategy for TPT bell, peak compressor and ADAA saturation. All eight original controls are smoothed over a 15 ms time constant; EQ coefficients update every 16 samples. Dynamic compressor and ADAA are separate candidates, not the optimized fixed LUT/cached champions. ADAA uses the same drive for both endpoints. No source changes to previous pinned native product. Prompt parser accepts named semicolon-separated effect stages, validates units and ranges, produces the full hybrid host project and per-effect UI module metadata. It is a constrained language rather than unrestricted AI. New native rendering and live versions of other experimental algorithms remain unqualified.
+
+
+## V16 efficiency and short commands
+
+The dynamic generator retains its previous source as the comparison candidate (`optimized=False`). The default cached candidate avoids recalculating unchanged TPT coefficients, attack/release poles and ADAA integrals. A changed drive invalidates every cached integral; fallback samples preserve the cache only when the input is unchanged. Benchmarks compare the actual generated reference and optimized source on identical static and automated synthetic inputs, both compilers and four rates/two precisions. No memory, wall-clock deadline, or full DAW superiority is claimed from microbenchmarks. Short `Build a vocal suite` expands to a documented recipe; comma/semicolon/and-separated effect lists can omit stage IDs. Unknown clauses fail. CLI creates a new UUID only if none is supplied; preserve the generated project UUID for revisions. No general natural-language AI or new native export claim.
