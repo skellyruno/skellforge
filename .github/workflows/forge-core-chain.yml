@@ -5,6 +5,10 @@ on:
       - 'skellforge/factory_core_chain.py'
       - 'examples/forge-core-channel.json'
       - 'tests/test_factory_core_chain.py'
+      - 'skellforge/factory_hybrid.py'
+      - 'skellforge/factory_lab.py'
+      - 'examples/forge-hybrid-vocal.json'
+      - 'tests/test_factory_hybrid.py'
       - '.github/workflows/forge-core-chain.yml'
 concurrency:
   group: forge-core-chain-${{ github.event.pull_request.number }}
@@ -35,3 +39,8 @@ jobs:
           SKELLCORE_SOURCE: ${{ github.workspace }}/references/skellcore
           SKELLFLANG_SOURCE: ${{ github.workspace }}/references/skellflang
         run: python -m unittest discover -s tests -p test_factory_core_chain.py -v
+      - name: Generate and compile hybrid vocal production chain
+        env:
+          SKELLCORE_SOURCE: ${{ github.workspace }}/references/skellcore
+          SKELLFLANG_SOURCE: ${{ github.workspace }}/references/skellflang
+        run: python -m unittest discover -s tests -p test_factory_hybrid.py -v
