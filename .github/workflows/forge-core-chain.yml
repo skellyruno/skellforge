@@ -9,6 +9,9 @@ on:
       - 'skellforge/factory_lab.py'
       - 'examples/forge-hybrid-vocal.json'
       - 'tests/test_factory_hybrid.py'
+      - 'skellforge/factory_temporal.py'
+      - 'skellforge/factory_hybrid_host.py'
+      - 'tests/test_factory_hybrid_host.py'
       - '.github/workflows/forge-core-chain.yml'
 concurrency:
   group: forge-core-chain-${{ github.event.pull_request.number }}
@@ -44,3 +47,8 @@ jobs:
           SKELLCORE_SOURCE: ${{ github.workspace }}/references/skellcore
           SKELLFLANG_SOURCE: ${{ github.workspace }}/references/skellflang
         run: python -m unittest discover -s tests -p test_factory_hybrid.py -v
+      - name: Qualify hybrid normalized automation and portable preset contract
+        env:
+          SKELLCORE_SOURCE: ${{ github.workspace }}/references/skellcore
+          SKELLFLANG_SOURCE: ${{ github.workspace }}/references/skellflang
+        run: python -m unittest discover -s tests -p test_factory_hybrid_host.py -v

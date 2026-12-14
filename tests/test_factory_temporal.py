@@ -130,5 +130,16 @@ class Compiled(unittest.TestCase):
                                 return sum(z*math.cos(w*i) for i,z in enumerate(y))**2+sum(z*math.sin(w*i) for i,z in enumerate(y))**2
                             peak=max(range(215,251),key=power)
                             row['metrics'].append({'detuned_input_hz':f,'target_hz':233.0819,'dominant_output_hz':peak,'output_pitch_gate_pass':abs(peak-233.0819)<=2.})
+                            if v=='yin-period-aligned':
+                                # New no-correction path must be exact delayed
+                                # dry, rather than summing two misaligned taps.
+                                src0,_=generate(effect,v,{'amount':0.,'mix':1.})
+                                bypass=Kernel(src0,compiler,Path(tmp)/(compiler+'pitch-zero'))
+                                sig=[.25*math.sin(2*math.pi*317*i/sr) for i in range(12000)]
+                                a,_,_=bypass.run(sig,sig,sr,pitch=True)
+                                lag=843  # 3 + 0.5 * round(48000*0.035)
+                                self.assertEqual(a[:lag],[0.]*lag)
+                                self.assertEqual(a[lag:],sig[:-lag])
+                                row['metrics'].append({'zero_amount_delayed_dry_error':0.,'dry_delay_samples':lag})
                         print(version,effect,v,row['metrics'],flush=True)
         Path(os.environ['FORGE_TEMPORAL_REPORT']).write_text(json.dumps(report,indent=2,allow_nan=False)+'\n')

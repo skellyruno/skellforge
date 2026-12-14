@@ -15,7 +15,7 @@ FAMILIES={
     'delay':('linear','cubic'),
     'chorus':('sine','quadrature'),
     'reverb':('hadamard','householder'),
-    'pitch':('yin-dual-head',),
+    'pitch':('yin-dual-head','yin-period-aligned'),
 }
 # min, max, default
 SETTINGS={
@@ -148,26 +148,43 @@ struct Tracker {
 };
 struct Pitch {
     Tracker tracker;std::array<Ring,2> lines;
-    double span,phase=.25,ratio=1.,smooth;
+    double span,nominalSpan,phase=.25,ratio=1.,smooth,wetGate=0.,targetRatio=1.,targetSpan,previousFrequency=-1.,previousConfidence=-1.;
     explicit Pitch(double rate):tracker(rate),span(std::round(rate*.035)),
-        smooth(1.-std::exp(-1000./(rate*cfg_speed))){
-        for(auto& line:lines)line.prepare(static_cast<std::size_t>(span+8));
+        nominalSpan(span),smooth(1.-std::exp(-1000./(rate*cfg_speed))),targetSpan(span){
+        for(auto& line:lines)line.prepare(static_cast<std::size_t>(std::ceil(rate*.07))+8);
     }
     Frame process(Frame f)noexcept{
         tracker.push(.5*(f[0]+f[1]));
         double target=1.;
-        if(tracker.frequency>0.&&tracker.confidence>.8){
+        if(tracker.frequency>0.&&tracker.confidence>.8&&
+           (variant==0||tracker.frequency!=previousFrequency||tracker.confidence!=previousConfidence)){
             const double note=69.+12.*std::log2(tracker.frequency/440.);
             target=std::exp2(cfg_amount*(std::round(note)-note)/12.);
         }
-        ratio+=smooth*(target-ratio);
+        if constexpr(variant==1){
+            // Align overlapping taps to an integer number of detected
+            // periods; bypass correction smoothly for unvoiced/no-shift.
+            if(tracker.frequency!=previousFrequency||tracker.confidence!=previousConfidence){
+                previousFrequency=tracker.frequency;previousConfidence=tracker.confidence;
+                targetRatio=target;
+                if(tracker.frequency>0.&&tracker.confidence>.8){
+                    const double period=tracker.rate/tracker.frequency;
+                    targetSpan=2.*period*std::max(1.,std::round(nominalSpan/(2.*period)));
+                    targetSpan=std::clamp(targetSpan,tracker.rate*.015,tracker.rate*.065);
+                }
+            }
+            span+=smooth*(targetSpan-span);
+            ratio+=smooth*(targetRatio-ratio);
+            const double desired=(tracker.confidence>.8&&cfg_amount>0.&&std::abs(targetRatio-1.)>.0005)?1.:0.;
+            wetGate+=smooth*(desired-wetGate);
+        }else ratio+=smooth*(target-ratio);
         phase+=(1.-ratio)/span;phase-=std::floor(phase);
         double other=phase+.5;other-=std::floor(other);
         const double w=.5-.5*std::cos(2.*pi*phase);
         for(unsigned c=0;c<2;++c){
             const double wet=w*lines[c].read(3.+phase*span,true)+(1.-w)*lines[c].read(3.+other*span,true);
-            const double dry=lines[c].read(3.+.5*span,true);
-            lines[c].write(f[c]);f[c]=dry+cfg_mix*(wet-dry);
+            const double dry=lines[c].read(3.+.5*nominalSpan,true);
+            lines[c].write(f[c]);f[c]=dry+cfg_mix*(variant==1?wetGate:1.)*(wet-dry);
         }
         return f;
     }

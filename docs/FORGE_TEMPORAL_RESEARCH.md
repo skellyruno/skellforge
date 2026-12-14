@@ -22,3 +22,5 @@ FORGE_TEMPORAL_REPORT=temporal.json python -m unittest discover -s tests -p test
 The compiled synthetic checks are not listening tests or comparisons against
 the actual SkellFlang/SkellyTune product. Continuous automation, preset
 state, native wrapper, UI and FL Studio acceptance remain future gates.
+
+The follow-up adds a period-aligned pitch challenger with a smoothed unvoiced/no-correction wet gate and fixed delayed dry fallback. Original prototype retained. The host bridge for the existing hybrid vocal graph adds normalized sample-offset automation, parameter target state and explicit backend latency reporting. Original stages remain fixed. No concurrent state restoration, production PDC, native VST3 export or UI qualification.
