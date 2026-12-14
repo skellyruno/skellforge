@@ -13,6 +13,9 @@ on:
       - 'skellforge/factory_live_prompt.py'
       - 'tests/test_factory_live_prompt.py'
       - 'tests/test_factory_live_optimized.py'
+      - 'skellforge/factory_fusion.py'
+      - 'skellforge/factory_simd.py'
+      - 'tests/test_factory_fusion.py'
       - '.github/workflows/forge-lab.yml'
 concurrency:
   group: forge-lab-${{ github.event.pull_request.number }}
@@ -42,6 +45,15 @@ jobs:
         with:
           name: Forge-adjustable-DSP-optimization-report
           path: forge-live-report.json
+          if-no-files-found: error
+      - name: Qualify exact graph fusion and stateless hardware specialization
+        env:
+          FORGE_FUSION_REPORT: forge-fusion-report.json
+        run: python -m unittest discover -s tests -p test_factory_fusion.py -v
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Forge-fusion-and-SIMD-report
+          path: forge-fusion-report.json
           if-no-files-found: error
       - name: Compile and compare original algorithms and existing reference
         env:
