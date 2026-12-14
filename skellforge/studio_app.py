@@ -115,6 +115,7 @@ class StudioApp:
         self.button(playback,"PLAY DRY",lambda:self.play("dry"),color=RAISED,fg=WHITE).pack(side="left",padx=(0,6))
         self.button(playback,"PLAY WET",lambda:self.play("wet"),color=RAISED,fg=GREEN).pack(side="left",padx=6)
         self.button(playback,"STOP",self.stop_audio,color=RAISED,fg=WHITE).pack(side="left",padx=6)
+        self.button(playback,"EXPORT INSTANT GRAPH",self.export_instant,color=RAISED,fg=GREEN).pack(side="right",padx=6)
         self.audio_result=tk.Text(self.audio,bg=PANEL,fg=WHITE,relief="flat",font=("Consolas",10),state="disabled",wrap="word")
         self.audio_result.pack(fill="both",expand=True,padx=16,pady=(0,12))
         self.status=self.label(self.root,"Ready  •  no network or automatic installation",color=MUTED)
@@ -228,6 +229,12 @@ class StudioApp:
         dest=filedialog.asksaveasfilename(defaultextension=".zip",filetypes=[("Forge source ZIP","*.zip")])
         if dest:
             try:self.session.export(dest);self.notify("Exported source, contract and available qualified DEV evidence.")
+            except (ValueError,OSError) as exc:self.notify(str(exc),True)
+    def export_instant(self):
+        if not self.session or self.busy:return
+        dest=filedialog.asksaveasfilename(defaultextension='.skellgraph',filetypes=[('Forge Instant graph','*.skellgraph')])
+        if dest:
+            try:self.session.export_instant(dest);self.notify('Exported compiler-free graph data; not a VST3 bundle.')
             except (ValueError,OSError) as exc:self.notify(str(exc),True)
     def build_native(self):
         if self.busy or not self.session:return

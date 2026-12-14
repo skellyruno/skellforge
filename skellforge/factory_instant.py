@@ -37,7 +37,8 @@ def cpp():
     source+='constexpr unsigned counts[]={'+','.join(str(len(x)) for x in CONTROLS.values())+'};\n'
     for index,name in ((0,'low'),(1,'high')):
         source+=f'constexpr double {name}[3][4]={{'+','.join('{'+','.join(str(v[index]) for v in fields.values())+'}' for fields in CONTROLS.values())+'};\n'
-    return source+RUNTIME
+    from .factory_instant_pack import PACK_CPP
+    return '#include <cstring>\n'+source+RUNTIME+PACK_CPP
 
 RUNTIME=r'''
 struct StageDescriptor {std::uint32_t kind,count,ids[4];double defaults[4],normalized[4];};
@@ -145,8 +146,10 @@ def prepare_instant(d,rate,frames,descriptors):
 '''
 def emit(folder):
     folder=Path(folder);folder.mkdir()
+    from .factory_instant_pack import HEADER_CPP
     (folder/'instant.cpp').write_text(cpp(),encoding='utf-8')
-    (folder/'instant.def').write_text('EXPORTS\n'+''.join('    forge_instant_'+s+'\n' for s in ('abi','create','destroy','process32','process64')),encoding='ascii')
+    (folder/'ForgeInstant.h').write_text(HEADER_CPP,encoding='utf-8')
+    (folder/'instant.def').write_text('EXPORTS\n'+''.join('    forge_instant_'+s+'\n' for s in ('abi','create','destroy','process32','process64','create_blob')),encoding='ascii')
     (folder/'CMakeLists.txt').write_text('cmake_minimum_required(VERSION 3.20)\nproject(ForgeInstant LANGUAGES CXX)\nadd_library(forge-instant SHARED instant.cpp)\ntarget_compile_features(forge-instant PRIVATE cxx_std_17)\nif(MSVC)\n target_sources(forge-instant PRIVATE instant.def)\n target_compile_options(forge-instant PRIVATE /O2 /fp:strict)\n set_property(TARGET forge-instant PROPERTY MSVC_RUNTIME_LIBRARY MultiThreaded)\nelse()\n target_compile_options(forge-instant PRIVATE -O3 -fno-fast-math -ffp-contract=off)\nendif()\n',encoding='utf-8')
 if __name__=='__main__':
     import sys

@@ -18,6 +18,7 @@ import zipfile
 from .factory_live_prompt import compile_prompt
 from .factory_qualify import qualify,worker_python,run_hidden
 from .factory_instant import descriptor,BIND
+from .factory_instant_pack import encode as encode_instant
 
 VOCAL_PRODUCT='3a54ce13-c271-42ca-b50e-5b9a623309c3'
 VOCAL_ARCHIVE_SHA='4aaa9d2cab853336ce5ec8b5cdc5320f5f0e9bf1a36c92601122b71f7fd0ddc8'
@@ -77,6 +78,10 @@ class Session:
             for id,value in zip(session.values,vals):session.set(id,value)
         return session
 
+    def export_instant(self,path):
+        data=encode_instant(self.manifest,self.values)
+        with Path(path).open('xb') as f:f.write(data)
+        return Path(path)
     def export(self,path):
         # Exclusive new archive, no arbitrary files, recordings or compiler logs.
         path=Path(path)
@@ -85,6 +90,8 @@ class Session:
                   'studio.forgepreset':self.preset(),
                   'studio-session.json':encode({'schema':1,'prompt':self.prompt,'product_uuid':self.spec['product_uuid'],
                                                'fingerprint':self.manifest['host_state_fingerprint']})}
+        if 1<=len(self.spec['chain'])<=6 and all(n['source']=='original-live' for n in self.spec['chain']):
+            contents['instant.skellgraph']=encode_instant(self.manifest,self.values)
         if self.report:
             binary=self.binary()
             contents['qualification.json']=encode(self.report)
