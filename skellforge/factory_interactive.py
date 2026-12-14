@@ -22,7 +22,15 @@ def generate(prompt, product, variant='native-dev'):
     nodes, edges, values = parse(prompt)
     params, _ = descriptors(product, nodes, edges, values)
     manifest = initial_manifest(prompt, product, variant)
+    return _generate(nodes, edges, values, params, manifest)
+
+
+def _generate(nodes, edges, values, params, manifest, symbols=None):
+    # Explicit graph projects lower stable external keys to compiler-safe symbols.
+    # Existing prompt API uses the original symbols and remains byte-compatible.
     count = len(params)
+    if not 1 <= count <= 32:
+        raise ValueError('Interactive graph requires 1..32 adjustable controls')
     channels = nodes[0].channels
     contract = {k: manifest[k] for k in ('schema', 'product_uuid', 'graph', 'parameters', 'retired')}
     fingerprint = hashlib.sha256(json.dumps(contract, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()).digest()
@@ -34,7 +42,7 @@ def generate(prompt, product, variant='native-dev'):
     ids = ','.join(str(p.id)+'u' for p in params)
     cases = []
     for i, p in enumerate(params):
-        k = p.key
+        k = symbols[p.key] if symbols is not None else p.key
         if p.kind == 'lowpass':
             physical = f'(n=={p.normalize(p.default)!r}?{float(p.default)!r}:n==0.0?{p.minimum!r}:n==1.0?{p.maximum!r}:{p.minimum!r}*std::pow({p.maximum/p.minimum!r},n))'
             setup = f's.p_{k} = -std::expm1(-6.283185307179586 * std::min({physical}, s.rate_*0.49)/s.rate_);'

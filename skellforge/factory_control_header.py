@@ -12,9 +12,14 @@ TITLES = {'gain': 'Gain', 'lowpass': 'Lowpass', 'saturate': 'Saturation'}
 
 def generate(prompt, product):
     params, _ = descriptors(product, *parse(prompt))
+    return render(params)
+
+
+def render(params, *, named=False):
     rows = []
     for p in params:
-        rows.append(f'    {{{p.id}u, "{p.key}", "{TITLES[p.kind]}", "{p.unit}", '
+        title = p.key.replace('-', ' ').replace('_', ' ').title() if named else TITLES[p.kind]
+        rows.append(f'    {{{p.id}u, "{p.key}", "{title}", "{p.unit}", '
                     f'{float(p.minimum)!r}, {float(p.maximum)!r}, {float(p.default)!r}, '
                     f'{p.normalize(p.default)!r}, {str(p.kind == "lowpass").lower()}}},')
     return '\n'.join([
