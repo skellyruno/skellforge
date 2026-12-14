@@ -47,13 +47,17 @@ jobs:
           name: Forge-temporal-research-report
           path: forge-temporal-report.json
           if-no-files-found: error
-      - name: Search compressor table widths and qualify independent chain
+      - name: Search compressor table widths
         env:
           FORGE_SEARCH_REPORT: forge-search-report.json
-        run: |
-          python -m unittest discover -s tests -p test_factory_search.py -v
-          python -m unittest discover -s tests -p test_factory_original_chain.py -v
+        run: python -m unittest discover -s tests -p test_factory_search.py -v
+      - name: Qualify independent chain
+        if: success() || failure()
+        env:
+          FORGE_SEARCH_REPORT: forge-search-report.json
+        run: python -m unittest discover -s tests -p test_factory_original_chain.py -v
       - uses: actions/upload-artifact@v7
+        if: success() || failure()
         with:
           name: Forge-automatic-optimization-report
           path: forge-search-report.json

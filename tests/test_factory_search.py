@@ -14,6 +14,7 @@ from skellforge.factory_lab import generate as baseline
 from test_factory_lab import Kernel
 
 LIMIT=2e-5
+TUNING_LIMIT=LIMIT*.5  # retain margin for unseen signals/settings
 
 class Contract(unittest.TestCase):
     def test_search_contract(self):
@@ -40,7 +41,7 @@ class Compiled(unittest.TestCase):
     def test_search_and_holdout(self):
         compilers=[x for x in ('g++','clang++') if shutil.which(x)]
         self.assertTrue(compilers)
-        report={'schema':1,'error_limit':LIMIT,'selection':'smallest qualifying table; holdout required',
+        report={'schema':1,'error_limit':LIMIT,'tuning_limit':TUNING_LIMIT,'selection':'smallest table with 2x tuning margin; fresh holdout required',
                 'release_qualified':False,'detectors':[]}
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
@@ -48,29 +49,31 @@ class Compiled(unittest.TestCase):
                 rows=[{'bits':b,'table_bytes':generate(detector,b)[1]['table_bytes'],'errors':{},'timings':{}} for b in WIDTHS]
                 fixtures=[]
                 for compiler in compilers:
-                    for k,settings in enumerate(({'threshold':-24.,'ratio':4.},{'threshold':-42.,'ratio':12.})):
+                    for k,settings in enumerate(({'threshold':-24.,'ratio':4.},{'threshold':-42.,'ratio':12.},
+                                                  {'threshold':-12.,'ratio':2.5,'attack':3.,'release':70.})):
                         name=f'{compiler}-{detector}-{k}'
                         src,_=baseline('compressor',detector,settings)
                         reference=Kernel(src,compiler,root/(name+'-reference'),root)
                         candidates=[Kernel(generate(detector,b,settings)[0],compiler,root/(name+f'-{b}'),root) for b in WIDTHS]
-                        for rate in (44100,96000):
+                        rates=(48000,192000) if k==2 else (44100,96000)
+                        for rate in rates:
                             key=f'{compiler}:{k}:{rate}';fixtures.append(key)
-                            x=stimulus(rate,719+k);right=x[::-1]
+                            x=stimulus(rate,937 if k==2 else 719+k);right=x[::-1]
                             expected=reference.run(x,right,rate)
                             for row,kernel in zip(rows,candidates):
                                 result=kernel.run(x,right,rate,timing=True)
                                 row['errors'][key]=error(expected,result)
                                 row['timings'][key]=result[2]
-                width=choose(rows,fixtures,LIMIT)
+                width=choose(rows,fixtures,TUNING_LIMIT)
                 heldout=[]
                 if width is not None:
                     for compiler in compilers:
-                        settings={'threshold':-12.,'ratio':2.5,'attack':3.,'release':70.}
+                        settings={'threshold':-36.,'ratio':8.,'attack':2.,'release':300.}
                         name=f'{compiler}-{detector}-holdout'
                         ref=Kernel(baseline('compressor',detector,settings)[0],compiler,root/(name+'-ref'),root)
                         candidate=Kernel(generate(detector,width,settings)[0],compiler,root/(name+'-chosen'),root)
                         for rate in (48000,192000):
-                            x=stimulus(rate,937);right=x[::-1]
+                            x=stimulus(rate,1387);right=x[::-1]
                             e=error(ref.run(x,right,rate),candidate.run(x,right,rate))
                             heldout.append({'compiler':compiler,'rate':rate,'max_abs_error':e})
                 passed=bool(heldout) and max(x['max_abs_error'] for x in heldout)<=LIMIT
