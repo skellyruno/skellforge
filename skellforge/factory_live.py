@@ -100,7 +100,7 @@ template<class T> int render(void* p,const T* const* in,T* const* out,std::size_
     if(!n)return 1;
     if(!in||!out||!in[0]||!in[1]||!out[0]||!out[1]||out[0]==out[1]||out[0]==in[1]||out[1]==in[0])return 0;
     auto& s=*static_cast<State*>(p);
-    for(std::size_t i=0;i<n;++i){auto f=s.process({clean(in[0][i]),clean(in[1][i])});out[0]=static_cast<T>(f[0]);out[1]=static_cast<T>(f[1]);}
+    for(std::size_t i=0;i<n;++i){auto f=s.process({clean(in[0][i]),clean(in[1][i])});out[0][i]=static_cast<T>(f[0]);out[1][i]=static_cast<T>(f[1]);}
     return 1;
 }
 extern "C" int forge_core_process32(void* p,const float* const* in,float* const* out,std::size_t n)noexcept{return render(p,in,out,n);}

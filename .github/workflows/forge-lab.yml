@@ -31,6 +31,10 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - name: Qualify text-generated adjustable original DSP
+        env:
+          FORGE_LIVE_TEST: '1'
+        run: python -m unittest discover -s tests -p test_factory_live_prompt.py -v
       - name: Compile and compare original algorithms and existing reference
         env:
           SKELLCORE_SOURCE: ${{ github.workspace }}/references/skellcore
@@ -65,7 +69,3 @@ jobs:
           name: Forge-automatic-optimization-report
           path: forge-search-report.json
           if-no-files-found: error
-      - name: Qualify text-generated adjustable original DSP
-        env:
-          FORGE_LIVE_TEST: '1'
-        run: python -m unittest discover -s tests -p test_factory_live_prompt.py -v

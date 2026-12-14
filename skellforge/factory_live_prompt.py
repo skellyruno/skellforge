@@ -18,7 +18,7 @@ DEFAULT_ORIGINAL={'bell-eq':'tpt','compressor':'peak','saturation':'adaa'}
 NUM=r'[+-]?(?:\d+(?:\.\d+)?|\.\d+)'
 def parse(text,product,variant='live-dev'):
     if not isinstance(text,str) or len(text)>8192:raise ValueError('Invalid prompt length')
-    m=re.fullmatch(r'(?:build|create|make)\s+(?:a\s+)?(?:stereo\s+)?(?:vocal suite|effect chain|plugin)\s*:\s*(.+)',text.strip(),re.I|re.S)
+    m=re.fullmatch(r'(?:build|create|make)\s+(?:an?\s+)?(?:stereo\s+)?(?:vocal suite|effect chain|plugin)\s*:\s*(.+)',text.strip(),re.I|re.S)
     if not m:raise ValueError('Expected: Build a vocal suite: name = effect (parameter value); ...')
     nodes=[]
     for part in m[1].rstrip('.').split(';'):
