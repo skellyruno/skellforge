@@ -7,10 +7,16 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR args,int){
     auto count=GetModuleFileNameW(nullptr,file,32768);
     if(!count||count>=32768)return 1;
     std::wstring root(file,count);root.resize(root.find_last_of(L"\\/"));
-    const bool smoke=std::wstring(args)==L"--smoke";
+    const bool instant=std::wstring(args)==L"--instant-smoke";
+    const bool smoke=std::wstring(args)==L"--smoke"||instant;
     const auto python=root+L"\\runtime\\"+(smoke?L"python.exe":L"pythonw.exe");
     const auto script=root+L"\\studio_boot.py";
-    std::wstring command=L"\""+python+L"\" -I \""+script+L"\""+(smoke?L" --smoke":L"");
+#ifdef FORGE_SETUP
+    const auto mode=smoke?L" --install-smoke":L" --install";
+#else
+    const auto mode=instant?L" --instant-smoke":smoke?L" --smoke":L"";
+#endif
+    std::wstring command=L"\""+python+L"\" -I \""+script+L"\""+mode;
     STARTUPINFOW si{};si.cb=sizeof(si);PROCESS_INFORMATION pi{};
     if(!CreateProcessW(python.c_str(),command.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,root.c_str(),&si,&pi)){
         MessageBoxW(nullptr,L"Studio runtime could not start. Extract the complete ZIP.",L"SkellForge Studio",MB_ICONERROR);return 2;

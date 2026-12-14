@@ -6,13 +6,17 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import zipfile
 
 BOOT=r'''
 import sys
 from pathlib import Path
 root=Path(__file__).resolve().parent
 sys.path.insert(0,str(root/'app'))
-if '--smoke' in sys.argv:
+if '--install' in sys.argv or '--install-smoke' in sys.argv:
+    from skellforge.studio_install import setup
+    setup(root,smoke='--install-smoke' in sys.argv)
+elif '--smoke' in sys.argv or '--instant-smoke' in sys.argv:
     from skellforge.studio_app import StudioApp
     from skellforge.studio_workbench import Session,audition
     from unittest.mock import patch
@@ -25,15 +29,19 @@ if '--smoke' in sys.argv:
             p=Path(tmp)
             instant=audition(app.session,p/'instant-ab',instant=True)
             assert instant['runtime']=='bundled-instant' and instant['difference_rms']>0
-            report=app.session.build(p/'build')
-            assert report['target']=='windows-portable-dev' and report['binary_name']=='graph.dll'
-            ab=audition(app.session,p/'ab');assert ab['difference_rms']>0
+            graph=app.session.export_instant(p/'test.skellgraph')
+            assert graph.read_bytes().startswith(b'SKFGPK01')
+            if '--smoke' in sys.argv:
+                report=app.session.build(p/'build')
+                assert report['target']=='windows-portable-dev' and report['binary_name']=='graph.dll'
+                ab=audition(app.session,p/'ab');assert ab['difference_rms']>0
             app.session.export(p/'project.zip')
             assert Session.open(p/'project.zip').preset()==app.session.preset()
         with patch('skellforge.studio_app.messagebox.askyesno',return_value=True):
             app.create(True)
         app.root.update();assert len(app.session.values)==21
-        (root/'smoke-result.json').write_text(json.dumps({'gui':'pass','compiled_dll':'pass','offline_ab':'pass','recall':'pass'}))
+        if '--smoke' in sys.argv:
+            (root/'smoke-result.json').write_text(json.dumps({'gui':'pass','compiled_dll':'pass','offline_ab':'pass','recall':'pass'}))
     finally:
         with patch('skellforge.studio_app.messagebox.askyesno',return_value=True):app._close()
 else:
@@ -64,16 +72,28 @@ def main():
     subprocess.run(['cmake','-S',str(build/'instant'),'-B',str(build/'instant-build'),'-A','x64'],check=True,timeout=120)
     subprocess.run(['cmake','--build',str(build/'instant-build'),'--config','Release'],check=True,timeout=120)
     shutil.copy2(build/'instant-build'/'Release'/'forge-instant.dll',runtime/'forge-instant.dll')
-    (build/'CMakeLists.txt').write_text('cmake_minimum_required(VERSION 3.20)\nproject(StudioLauncher LANGUAGES CXX)\nadd_executable(Studio WIN32 launcher.cpp)\ntarget_compile_features(Studio PRIVATE cxx_std_17)\nset_property(TARGET Studio PROPERTY MSVC_RUNTIME_LIBRARY MultiThreaded)\n',encoding='utf-8')
+    (build/'CMakeLists.txt').write_text('cmake_minimum_required(VERSION 3.20)\nproject(StudioLauncher LANGUAGES CXX)\nadd_executable(Studio WIN32 launcher.cpp)\ntarget_compile_features(Studio PRIVATE cxx_std_17)\nset_property(TARGET Studio PROPERTY MSVC_RUNTIME_LIBRARY MultiThreaded)\nadd_executable(Setup WIN32 launcher.cpp)\ntarget_compile_features(Setup PRIVATE cxx_std_17)\ntarget_compile_definitions(Setup PRIVATE FORGE_SETUP=1)\nset_property(TARGET Setup PROPERTY MSVC_RUNTIME_LIBRARY MultiThreaded)\n',encoding='utf-8')
     shutil.copy2(root/'tools'/'studio_launcher.cpp',build/'launcher.cpp')
     subprocess.run(['cmake','-S',str(build),'-B',str(build/'build'),'-A','x64'],check=True,timeout=120)
     subprocess.run(['cmake','--build',str(build/'build'),'--config','Release'],check=True,timeout=120)
     exe=out/'SkellForge Studio.exe';shutil.copy2(build/'build'/'Release'/'Studio.exe',exe)
+    setup=out/'SkellForge Setup.exe';shutil.copy2(build/'build'/'Release'/'Setup.exe',setup)
     subprocess.run([str(exe),'--smoke'],check=True,timeout=260,cwd=out)
     result=json.loads((out/'smoke-result.json').read_text())
     if result!={'gui':'pass','compiled_dll':'pass','offline_ab':'pass','recall':'pass'}:raise RuntimeError('Incomplete smoke')
-    (out/'README.txt').write_text('Extract the entire folder. Open SkellForge Studio.exe. Python/Tk and Instant original EQ/compressor/saturation runtime included. Instant audition requires no compiler. Advanced generated DLL compilation requires installed Visual Studio C++ build tools and CMake. This is a DEV workbench; Custom native VST3 export needs the pinned SkellNative checkout and local complete Steinberg SDK. Live device processing is not yet implemented.\n',encoding='utf-8')
+    (out/'README.txt').write_text('Extract the entire folder. Open SkellForge Setup.exe for per-user installation, or open SkellForge Studio.exe for portable use. Python/Tk and Instant original EQ/compressor/saturation runtime included. Instant audition requires no compiler. Advanced generated DLL compilation requires installed Visual Studio C++ build tools and CMake. This is a DEV workbench; Custom native VST3 export needs the pinned SkellNative checkout and local complete Steinberg SDK. Live device processing is not yet implemented.\n',encoding='utf-8')
     entries={x.relative_to(out).as_posix():hashlib.sha256(x.read_bytes()).hexdigest() for x in out.rglob('*') if x.is_file() and '__pycache__' not in x.parts}
     (out/'package-sha256.json').write_text(json.dumps(entries,indent=2),encoding='utf-8')
+    subprocess.run([str(setup),'--smoke'],check=True,timeout=260,cwd=out)
+    archive=out.parent/'SkellForge-Studio-Windows-x64-DEV.zip'
+    with zipfile.ZipFile(archive,'x',zipfile.ZIP_DEFLATED,compresslevel=6) as z:
+        for name in sorted(entries):z.write(out/name,name)
+        z.write(out/'package-sha256.json','package-sha256.json')
+    with zipfile.ZipFile(archive) as z:
+        if z.testzip() or set(z.namelist())!=set(entries)|{'package-sha256.json'}:raise RuntimeError('Incomplete distribution ZIP')
+        if any(hashlib.sha256(z.read(name)).hexdigest()!=digest for name,digest in entries.items()):
+            raise RuntimeError('Distribution ZIP hash mismatch')
     print('PASS actual packaged executable, Tk startup, DLL build, offline A/B and recall')
+    print('PASS per-user setup, versioned verified copy, shortcut and installed Instant launch without compiler on PATH')
+    print('PASS complete distribution ZIP including hidden templates')
 if __name__=='__main__':main()
