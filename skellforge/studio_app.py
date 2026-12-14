@@ -1,0 +1,215 @@
+"""SkellForge Studio: restored desktop shell with the modern prompt workbench.
+
+Original desktop styling/helpers from feature/local-studio-mvp. Legacy JUCE
+designer remains on its original branch; no old-schema project is rewritten.
+"""
+from __future__ import annotations
+import queue
+import threading
+import tkinter as tk
+import tempfile
+from pathlib import Path
+from tkinter import filedialog, messagebox, ttk
+from .studio_workbench import Session,audition,VOCAL_PRODUCT
+
+BG = "#090b0b"
+PANEL = "#141818"
+RAISED = "#202727"
+LINE = "#2e3a35"
+GREEN = "#90ff44"
+WHITE = "#f0f3ef"
+MUTED = "#97a6a0"
+RED = "#fd6974"
+
+
+class StudioApp:
+    def __init__(self):
+        self.root=tk.Tk()
+        self.root.title("SkellForge Studio — Prompt Workbench")
+        self.root.geometry("1180x790")
+        self.root.minsize(960,680)
+        self.root.configure(bg=BG)
+        self.session=None
+        self.busy=False
+        self.events=queue.SimpleQueue()
+        self.work=tempfile.TemporaryDirectory(prefix="skellforge-studio-")
+        self.serial=0
+        self._setup_styles()
+        self._render_shell()
+        self.root.after(100,self._poll)
+        self.root.protocol("WM_DELETE_WINDOW",self._close)
+
+    def _setup_styles(self):
+        style = ttk.Style(self.root)
+        style.theme_use("clam")
+        style.configure("Dark.TNotebook", background=BG, borderwidth=0)
+        style.configure("Dark.TNotebook.Tab", background=RAISED, foreground=MUTED,
+                        padding=(16, 10), font=("Segoe UI", 10, "bold"))
+        style.map("Dark.TNotebook.Tab", background=[("selected", PANEL)],
+                  foreground=[("selected", GREEN)])
+        style.configure("Forge.TCombobox", fieldbackground=RAISED, background=RAISED,
+                        foreground=WHITE, arrowcolor=GREEN, bordercolor=LINE)
+        style.configure("Forge.TScrollbar", background=RAISED, troughcolor=BG, bordercolor=LINE)
+
+    def label(self, parent, text, *, color=WHITE, size=10, bold=False, **kwargs):
+        return tk.Label(parent, text=text, fg=color, bg=parent.cget("bg"),
+                        font=("Segoe UI", size, "bold" if bold else "normal"), **kwargs)
+
+    def button(self, parent, text, command, *, color=GREEN, fg=BG, width=None):
+        return tk.Button(parent, text=text, command=command, bg=color, fg=fg,
+                         activebackground=WHITE, activeforeground=BG, width=width,
+                         relief="flat", bd=0, padx=12, pady=8,
+                         font=("Segoe UI", 9, "bold"), cursor="hand2")
+
+    def input(self, parent, value="", width=20):
+        field = tk.Entry(parent, bg=RAISED, fg=WHITE, insertbackground=GREEN,
+                         relief="flat", highlightthickness=1, highlightbackground=LINE,
+                         highlightcolor=GREEN, font=("Consolas", 10), width=width)
+        field.insert(0, str(value))
+        return field
+
+
+    def _render_shell(self):
+        header=tk.Frame(self.root,bg=BG);header.pack(fill="x",padx=20,pady=(14,8))
+        self.label(header,"SKELL",size=23,bold=True).pack(side="left")
+        self.label(header,"FORGE",color=GREEN,size=23,bold=True).pack(side="left")
+        self.label(header,"STUDIO  /  PROMPT WORKBENCH",color=MUTED,size=11,bold=True).pack(side="right")
+        bar=tk.Frame(self.root,bg=PANEL);bar.pack(fill="x",padx=20,pady=(0,8))
+        self.prompt=self.input(bar,"Build a plugin with EQ, compressor and saturation",width=60)
+        self.prompt.pack(side="left",fill="x",expand=True,padx=10,pady=10)
+        self.create_btn=self.button(bar,"CREATE",self.create);self.create_btn.pack(side="left",padx=5)
+        self.button(bar,"VERIFIED VOCAL RECIPE",lambda:self.create(True),color=RAISED,fg=GREEN).pack(side="left",padx=(5,10))
+        self.tabs=ttk.Notebook(self.root,style="Dark.TNotebook");self.tabs.pack(fill="both",expand=True,padx=20,pady=4)
+        self.design=tk.Frame(self.tabs,bg=BG);self.build_tab=tk.Frame(self.tabs,bg=BG);self.audio=tk.Frame(self.tabs,bg=BG)
+        for tab,title in ((self.design,"01  DESIGN"),(self.build_tab,"02  BUILD / OPTIMIZE"),(self.audio,"03  AUDITION / EXPORT")):
+            self.tabs.add(tab,text=title)
+        self.summary=self.label(self.design,"Create a project from your prompt.",color=MUTED,size=11)
+        self.summary.pack(anchor="w",padx=14,pady=10)
+        shell=tk.Frame(self.design,bg=BG);shell.pack(fill="both",expand=True)
+        self.canvas=tk.Canvas(shell,bg=BG,highlightthickness=0);self.canvas.pack(side="left",fill="both",expand=True)
+        scroll=ttk.Scrollbar(shell,orient="vertical",command=self.canvas.yview,style="Forge.TScrollbar");scroll.pack(side="right",fill="y")
+        self.canvas.configure(yscrollcommand=scroll.set)
+        self.modules=tk.Frame(self.canvas,bg=BG);self.window=self.canvas.create_window(0,0,anchor="nw",window=self.modules)
+        self.modules.bind("<Configure>",lambda e:self.canvas.configure(scrollregion=self.canvas.bbox("all")))
+        self.canvas.bind("<Configure>",lambda e:self.canvas.itemconfigure(self.window,width=e.width))
+        self.label(self.build_tab,"LOCAL QUALIFICATION",color=GREEN,size=13,bold=True).pack(anchor="w",padx=16,pady=(18,6))
+        self.label(self.build_tab,"Original EQ / compressor / saturation only. Linux installed compiler. Windows native export uses the verified recipe.",color=MUTED,size=10,wraplength=900,justify="left").pack(anchor="w",padx=16)
+        self.build_btn=self.button(self.build_tab,"BUILD + OPTIMIZE",self.build);self.build_btn.pack(anchor="w",padx=16,pady=12)
+        self.log=tk.Text(self.build_tab,bg=PANEL,fg=WHITE,relief="flat",font=("Consolas",10),state="disabled",wrap="word")
+        self.log.pack(fill="both",expand=True,padx=16,pady=(0,12))
+        self.label(self.audio,"OFFLINE A/B  /  LOCAL AUDIO ONLY",color=GREEN,size=13,bold=True).pack(anchor="w",padx=16,pady=(18,6))
+        self.label(self.audio,"Render dry and wet WAV from the qualified local DSP. Controls affect the render; no live DAW playback or listening approval.",color=MUTED,wraplength=900,justify="left").pack(anchor="w",padx=16)
+        actions=tk.Frame(self.audio,bg=BG);actions.pack(fill="x",padx=16,pady=12)
+        self.button(actions,"RENDER TEST TONE",lambda:self.render()).pack(side="left",padx=(0,6))
+        self.button(actions,"RENDER LOCAL WAV",self.choose_wav,color=RAISED,fg=WHITE).pack(side="left",padx=6)
+        self.button(actions,"EXPORT SOURCE / DEV ZIP",self.export,color=RAISED,fg=GREEN).pack(side="left",padx=6)
+        self.button(actions,"COPY VERIFIED VST3",self.export_native,color=RAISED,fg=WHITE).pack(side="left",padx=6)
+        self.audio_result=tk.Text(self.audio,bg=PANEL,fg=WHITE,relief="flat",font=("Consolas",10),state="disabled",wrap="word")
+        self.audio_result.pack(fill="both",expand=True,padx=16,pady=(0,12))
+        self.status=self.label(self.root,"Ready  •  no network or automatic installation",color=MUTED)
+        self.status.pack(anchor="w",padx=22,pady=(5,12))
+
+    def notify(self,msg,error=False):self.status.configure(text=msg,fg=RED if error else MUTED)
+    def write(self,widget,msg):
+        widget.configure(state="normal");widget.insert("end",msg+"\n");widget.see("end");widget.configure(state="disabled")
+    def create(self,verified=False):
+        if self.busy:return
+        try:
+            prompt="Build a vocal suite" if verified else self.prompt.get()
+            product=VOCAL_PRODUCT if verified else None
+            if self.session and not verified and self.session.prompt==prompt:
+                self.notify("This prompt is already open; adjust controls or export.");return
+            if self.session and not messagebox.askyesno("New project","Replace this in-memory project? Export first to retain it.",parent=self.root):return
+            session=Session(prompt,product)
+            self.session=session
+            if verified:self.prompt.delete(0,"end");self.prompt.insert(0,prompt)
+            self.draw_modules();self.tabs.select(self.design)
+            self.notify("Project generated. No native build has been claimed.")
+        except (ValueError,TypeError,KeyError) as exc:self.notify(str(exc),True)
+    def draw_modules(self):
+        for child in self.modules.winfo_children():child.destroy()
+        m=self.session.manifest
+        self.summary.configure(text=f"{len(m['chain'])} stages   /   {len(m['parameters'])} live controls   /   {m['variant']}")
+        lookup={p['id']:p for p in m['parameters']}
+        for i,module in enumerate(m['editor_contract']['module_order']):
+            panel=tk.Frame(self.modules,bg=PANEL,highlightthickness=1,highlightbackground=LINE)
+            panel.grid(row=i//2,column=i%2,sticky="nsew",padx=8,pady=6)
+            self.modules.columnconfigure(i%2,weight=1,uniform="module")
+            head=tk.Frame(panel,bg=RAISED);head.pack(fill="x")
+            self.label(head,f"{i+1:02d}  {module['family'].upper()}",color=GREEN,bold=True,size=11).pack(side="left",padx=10,pady=8)
+            self.label(head,module['source'],color=MUTED,size=9).pack(side="right",padx=10)
+            for entry in module['controls']:
+                p=lookup[entry['id']]
+                line=tk.Frame(panel,bg=PANEL);line.pack(fill="x",padx=12,pady=4)
+                self.label(line,entry['label'],width=13,anchor="w").pack(side="left")
+                value=self.label(line,"",color=GREEN,width=12,anchor="e");value.pack(side="right")
+                def changed(v,p=p,value=value):
+                    n=float(v);self.session.set(p['id'],n)
+                    lo,hi=p['minimum'],p['maximum']
+                    physical=lo*(hi/lo)**n if p['logarithmic'] else lo+(hi-lo)*n
+                    value.configure(text=f"{physical*100:.1f}%" if p['unit']=="ratio" else f"{physical:.2f} {p['unit']}")
+                scale=tk.Scale(line,from_=0,to=1,resolution=.001,orient="horizontal",showvalue=False,
+                               bg=PANEL,fg=WHITE,troughcolor=RAISED,highlightthickness=0,bd=0,
+                               activebackground=GREEN,sliderrelief="flat",command=changed)
+                n=self.session.values[p['id']];scale.set(n);scale.pack(side="left",fill="x",expand=True,padx=4);changed(n)
+            self.label(panel,"",size=2).pack()
+    def start(self,kind,work):
+        if self.busy:return
+        self.busy=True;self.create_btn.configure(state="disabled");self.build_btn.configure(state="disabled")
+        self.notify("Local operation active...")
+        def run():
+            try:self.events.put((kind,work()))
+            except Exception as exc:self.events.put(("error",str(exc)))
+        threading.Thread(target=run,daemon=True).start()
+    def next_path(self,name):
+        self.serial+=1;return Path(self.work.name)/(name+"-"+str(self.serial))
+    def build(self):
+        if not self.session or self.busy:return
+        session=self.session;dest=self.next_path("build")
+        self.tabs.select(self.build_tab);self.write(self.log,"Compiling reviewed candidates and qualifying audio...")
+        self.start("build",lambda:session.build(dest))
+    def choose_wav(self):
+        if self.busy or not self.session:return
+        name=filedialog.askopenfilename(filetypes=[("PCM WAV","*.wav")])
+        if name:self.render(name)
+    def render(self,input_file=None):
+        if not self.session or self.busy:return
+        if not self.session.report:self.notify("Build and qualify this project first.",True);return
+        folder=filedialog.askdirectory(title="Choose a folder for new dry/wet renders")
+        if not folder:return
+        import uuid
+        dest=Path(folder)/("Forge-AB-"+uuid.uuid4().hex[:8]);session=self.session
+        self.start("audio",lambda:(dest,audition(session,dest,input_file)))
+    def export(self):
+        if not self.session or self.busy:return
+        dest=filedialog.asksaveasfilename(defaultextension=".zip",filetypes=[("Forge source ZIP","*.zip")])
+        if dest:
+            try:self.session.export(dest);self.notify("Exported source, contract and available qualified DEV evidence.")
+            except (ValueError,OSError) as exc:self.notify(str(exc),True)
+    def export_native(self):
+        if not self.session or self.busy:return
+        source=filedialog.askopenfilename(title="Select exact verified compact Live VST3 ZIP",filetypes=[("VST3 ZIP","*.zip")])
+        if not source:return
+        dest=filedialog.asksaveasfilename(defaultextension=".zip")
+        if dest:
+            try:self.session.export_native(source,dest);self.notify("Copied verified native bundle. Current slider settings are not embedded.")
+            except (ValueError,OSError) as exc:self.notify(str(exc),True)
+    def _poll(self):
+        import json
+        while not self.events.empty():
+            kind,result=self.events.get()
+            self.busy=False;self.create_btn.configure(state="normal");self.build_btn.configure(state="normal")
+            if kind=="build":
+                self.write(self.log,json.dumps(result,indent=2));self.notify("Qualified portable DEV library: "+result['selected'])
+            elif kind=="audio":
+                dest,report=result;self.write(self.audio_result,str(dest)+"\n"+json.dumps(report,indent=2))
+                self.notify("Dry and wet WAV rendered locally. Open them in your audio player.")
+            else:self.write(self.log,"ERROR: "+result);self.notify(result,True)
+        self.root.after(100,self._poll)
+    def _close(self):
+        if self.busy:self.notify("Finish the local operation before closing.",True);return
+        self.work.cleanup();self.root.destroy()
+    def run(self):self.root.mainloop()
+
+def main():StudioApp().run()
+if __name__=="__main__":main()

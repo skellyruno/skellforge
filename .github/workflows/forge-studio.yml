@@ -1,0 +1,31 @@
+name: Forge Studio desktop qualification
+on:
+  pull_request:
+    paths:
+      - 'skellforge/studio_app.py'
+      - 'skellforge/studio_workbench.py'
+      - 'tests/test_studio_workbench.py'
+      - 'tests/studio_gui_capture.py'
+      - '.github/workflows/forge-studio.yml'
+concurrency:
+  group: forge-studio-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  studio:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+      - name: Compile, audition and export through the Studio model
+        env:
+          FORGE_STUDIO_TEST: '1'
+        run: /usr/bin/python3 -m unittest discover -s tests -p test_studio_workbench.py -v
+      - name: Actual desktop interaction and screenshot
+        env:
+          FORGE_STUDIO_CAPTURE: studio-desktop.png
+        run: xvfb-run -a -s "-screen 0 1280x900x24" /usr/bin/python3 -m unittest discover -s tests -p studio_gui_capture.py -v
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Forge-Studio-actual-desktop
+          path: studio-desktop.png
+          if-no-files-found: error
