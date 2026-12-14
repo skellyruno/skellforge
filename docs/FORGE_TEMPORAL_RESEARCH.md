@@ -24,3 +24,7 @@ the actual SkellFlang/SkellyTune product. Continuous automation, preset
 state, native wrapper, UI and FL Studio acceptance remain future gates.
 
 The follow-up adds a period-aligned pitch challenger with a smoothed unvoiced/no-correction wet gate and fixed delayed dry fallback. Original prototype retained. The host bridge for the existing hybrid vocal graph adds normalized sample-offset automation, parameter target state and explicit backend latency reporting. Original stages remain fixed. No concurrent state restoration, production PDC, native VST3 export or UI qualification.
+
+## Streaming detector challenger
+
+The new `yin-streaming` variant computes sliding-window differences with compensated accumulation instead of recomputing all sample pairs during one analysis callback. Same window, search limits, note targets and period-aligned correction path. Existing variants remain available. The diagnostic counts maximum pair-difference evaluations on a single sample (not measured CPU time or deadline latency). The dedicated regression compares final frequency, confidence and ratio over changed-note and silent-tail fixtures, and retains the no-correction delayed-dry gate. All pitch candidates remain research-only; no formant preservation or fixed wet PDC certification.

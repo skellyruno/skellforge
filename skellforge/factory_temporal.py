@@ -15,7 +15,7 @@ FAMILIES={
     'delay':('linear','cubic'),
     'chorus':('sine','quadrature'),
     'reverb':('hadamard','householder'),
-    'pitch':('yin-dual-head','yin-period-aligned'),
+    'pitch':('yin-dual-head','yin-period-aligned','yin-streaming'),
 }
 # min, max, default
 SETTINGS={
@@ -109,12 +109,13 @@ struct Reverb {
 struct Tracker {
     static constexpr unsigned window=256,capacity=768,maxLag=240;
     std::array<double,capacity> ring{};
-    std::array<double,maxLag+2> diff{};
-    unsigned head=0,count=0,clock=0,stride,dec=0,hop;
+    std::array<double,maxLag+2> diff{},rolling{},compensation{};
+    unsigned head=0,count=0,clock=0,stride,dec=0,hop,hi=0,peakWork=0;
     double rate,analysisRate,lp=0.,alpha,frequency=0.,confidence=0.;
     explicit Tracker(double sr):stride(static_cast<unsigned>(std::ceil(sr/12000.))),
         hop(0),rate(sr),analysisRate(sr/stride),alpha(1.-std::exp(-2.*pi*2500./sr)){
         hop=std::max(1u,static_cast<unsigned>(analysisRate*.015));
+        hi=std::min(maxLag,static_cast<unsigned>(std::ceil(analysisRate/65.)));
     }
     double at(unsigned lag)const noexcept{return ring[(head+capacity-1-lag)%capacity];}
     void push(double input)noexcept{
@@ -122,18 +123,35 @@ struct Tracker {
         if(++dec<stride)return;
         dec=0;ring[head]=lp;head=(head+1)%capacity;
         if(count<capacity)++count;
+        if constexpr(variant==2){
+            // Sliding difference recurrence over the same analysis window.
+            // Compensated accumulation limits cancellation drift.
+            const double newest=at(0),oldest=at(window);
+            for(unsigned lag=1;lag<=hi+1;++lag){
+                const double a=newest-at(lag),b=oldest-at(window+lag);
+                const double delta=(a*a-b*b)-compensation[lag];
+                const double next=rolling[lag]+delta;
+                compensation[lag]=(next-rolling[lag])-delta;
+                rolling[lag]=next;
+            }
+            peakWork=std::max(peakWork,2*(hi+1));
+        }
         if(++clock<hop)return;
         clock=0;analyze();
     }
     void analyze()noexcept{
         const unsigned lo=std::max(2u,static_cast<unsigned>(analysisRate/900.));
-        const unsigned hi=std::min(maxLag,static_cast<unsigned>(std::ceil(analysisRate/65.)));
         if(count<window+hi+2){frequency=confidence=0.;return;}
         double energy=0.;for(unsigned j=0;j<window;++j)energy+=at(j)*at(j);
         if(energy/window<1e-7){frequency=confidence=0.;return;}
         double sum=0.;diff[0]=1.;
         for(unsigned lag=1;lag<=hi+1;++lag){
-            double v=0.;for(unsigned j=0;j<window;++j){const double d=at(j)-at(j+lag);v+=d*d;}
+            double v=0.;
+            if constexpr(variant==2)v=std::max(0.,rolling[lag]);
+            else{
+                for(unsigned j=0;j<window;++j){const double d=at(j)-at(j+lag);v+=d*d;}
+                peakWork=std::max(peakWork,window*(hi+1));
+            }
             sum+=v;diff[lag]=sum>1e-20?v*lag/sum:1.;
         }
         unsigned best=0;
@@ -161,7 +179,7 @@ struct Pitch {
             const double note=69.+12.*std::log2(tracker.frequency/440.);
             target=std::exp2(cfg_amount*(std::round(note)-note)/12.);
         }
-        if constexpr(variant==1){
+        if constexpr(variant!=0){
             // Align overlapping taps to an integer number of detected
             // periods; bypass correction smoothly for unvoiced/no-shift.
             if(tracker.frequency!=previousFrequency||tracker.confidence!=previousConfidence){
@@ -184,7 +202,7 @@ struct Pitch {
         for(unsigned c=0;c<2;++c){
             const double wet=w*lines[c].read(3.+phase*span,true)+(1.-w)*lines[c].read(3.+other*span,true);
             const double dry=lines[c].read(3.+.5*nominalSpan,true);
-            lines[c].write(f[c]);f[c]=dry+cfg_mix*(variant==1?wetGate:1.)*(wet-dry);
+            lines[c].write(f[c]);f[c]=dry+cfg_mix*(variant!=0?wetGate:1.)*(wet-dry);
         }
         return f;
     }
@@ -214,6 +232,7 @@ PITCH_ABI=r'''
 extern "C" double lab_pitch_frequency(void* p)noexcept{return p?static_cast<Engine*>(p)->tracker.frequency:0.;}
 extern "C" double lab_pitch_confidence(void* p)noexcept{return p?static_cast<Engine*>(p)->tracker.confidence:0.;}
 extern "C" double lab_pitch_ratio(void* p)noexcept{return p?static_cast<Engine*>(p)->ratio:1.;}
+extern "C" unsigned lab_pitch_peak_pair_work(void* p)noexcept{return p?static_cast<Engine*>(p)->tracker.peakWork:0u;}
 '''
 def generate(effect,candidate,settings=None):
     if effect not in FAMILIES or candidate not in FAMILIES[effect]:

@@ -42,6 +42,8 @@ class Kernel:
                 for key in ('frequency','confidence','ratio'):
                     read=getattr(self.d,'lab_pitch_'+key);read.argtypes=[c.c_void_p];read.restype=c.c_double
                     metrics[key]=read(h)
+                work=self.d.lab_pitch_peak_pair_work;work.argtypes=[c.c_void_p];work.restype=c.c_uint
+                metrics['peak_pair_work']=work(h)
             return *result,metrics
         finally:self.d.lab_destroy(h)
 
@@ -62,6 +64,7 @@ class Compiled(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             for compiler in compilers:
                 version=subprocess.check_output([compiler,'--version'],text=True).splitlines()[0]
+                pitch_reference=None
                 for effect,variants in FAMILIES.items():
                     for v in variants:
                         settings={'mix':1.}
@@ -130,16 +133,34 @@ class Compiled(unittest.TestCase):
                                 return sum(z*math.cos(w*i) for i,z in enumerate(y))**2+sum(z*math.sin(w*i) for i,z in enumerate(y))**2
                             peak=max(range(215,251),key=power)
                             row['metrics'].append({'detuned_input_hz':f,'target_hz':233.0819,'dominant_output_hz':peak,'output_pitch_gate_pass':abs(peak-233.0819)<=2.})
-                            if v=='yin-period-aligned':
+                            if v in ('yin-period-aligned','yin-streaming'):
                                 # New no-correction path must be exact delayed
                                 # dry, rather than summing two misaligned taps.
                                 src0,_=generate(effect,v,{'amount':0.,'mix':1.})
-                                bypass=Kernel(src0,compiler,Path(tmp)/(compiler+'pitch-zero'))
+                                bypass=Kernel(src0,compiler,Path(tmp)/(compiler+v+'pitch-zero'))
                                 sig=[.25*math.sin(2*math.pi*317*i/sr) for i in range(12000)]
                                 a,_,_=bypass.run(sig,sig,sr,pitch=True)
                                 lag=843  # 3 + 0.5 * round(48000*0.035)
                                 self.assertEqual(a[:lag],[0.]*lag)
                                 self.assertEqual(a[lag:],sig[:-lag])
                                 row['metrics'].append({'zero_amount_delayed_dry_error':0.,'dry_delay_samples':lag})
+                            if v=='yin-period-aligned':pitch_reference=k
+                            if v=='yin-streaming':
+                                self.assertIsNotNone(pitch_reference)
+                                for sr in (44100,48000,96000,192000):
+                                    n=sr*2
+                                    phase=0.;x=[]
+                                    for i in range(n):
+                                        f=(137.,231.,447.,183.)[min(3,4*i//n)]
+                                        phase+=2*math.pi*f/sr
+                                        x.append(.2*math.sin(phase)+.05*math.sin(2*phase) if i<n-1000 else 0.)
+                                    _,_,ref=pitch_reference.run(x,x,sr,pitch=True)
+                                    _,_,stream=k.run(x,x,sr,pitch=True)
+                                    self.assertAlmostEqual(stream['frequency'],ref['frequency'],places=7)
+                                    self.assertAlmostEqual(stream['confidence'],ref['confidence'],places=9)
+                                    self.assertAlmostEqual(stream['ratio'],ref['ratio'],places=9)
+                                    self.assertGreater(ref['peak_pair_work'],0)
+                                    self.assertLessEqual(stream['peak_pair_work']*128,ref['peak_pair_work'])
+                                    row['metrics'].append({'rate':sr,'reference_peak_pair_work':ref['peak_pair_work'],'streaming_peak_pair_work':stream['peak_pair_work'],'frequency_difference_hz':abs(stream['frequency']-ref['frequency'])})
                         print(version,effect,v,row['metrics'],flush=True)
         Path(os.environ['FORGE_TEMPORAL_REPORT']).write_text(json.dumps(report,indent=2,allow_nan=False)+'\n')
