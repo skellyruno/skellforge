@@ -73,7 +73,7 @@ def lower(nodes, edges, values):
         'struct State {', *states, 'explicit State(double rate) noexcept {',
         '(void)rate;', *setup, '}', '};',
         'extern "C" void* forge_create(double rate) noexcept {',
-        'if (!std::isfinite(rate) || rate < 8000 || rate > 384000) return nullptr;',
+        'if (!std::isfinite(rate) || rate < 1000 || rate > 2000000) return nullptr;',
         'return new (std::nothrow) State(rate);', '}',
         'extern "C" void forge_destroy(void* ptr) noexcept { delete static_cast<State*>(ptr); }',
         'static inline double tick(State& s, unsigned c, double sample) noexcept {',
