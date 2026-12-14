@@ -8,3 +8,7 @@ The report retains per-candidate source/binary fingerprints, compiler, measureme
 python -m skellforge.factory_lab --effect saturation --out lab-saturation
 SKELLCORE_SOURCE=/path/to/exact-core-checkout python -m unittest discover -s tests -p test_factory_lab.py -v
 ```
+
+## Optimization round
+
+Cached ADAA reuses the exact previous antiderivative evaluation; the original implementation is retained. Peak/RMS LUT challengers use a precomputed binary exponent/mantissa reduction table, preserving the same detector and envelope rather than changing the target curve. The original per-sample versions and actual Core compressor remain comparators. Held-out dual-tone/step-burst fixtures require exact cached ADAA parity and bounded absolute error for LUT variants. Timing is non-gating and includes ctypes overhead; table storage and extra preparation cost must be accounted for. No automatic promotion.

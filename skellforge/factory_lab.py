@@ -15,8 +15,8 @@ from pathlib import Path
 from .factory_core_chain import CORE_REV
 
 VARIANTS = {
-    'saturation': ('direct', 'adaa', 'quadrature'),
-    'compressor': ('skellcore', 'peak', 'rms'),
+    'saturation': ('direct', 'adaa', 'quadrature', 'adaa-cached'),
+    'compressor': ('skellcore', 'peak', 'rms', 'peak-lut', 'rms-lut'),
     'bell-eq': ('tpt', 'rbj'),
 }
 DEFAULTS = {
@@ -33,8 +33,11 @@ CPP = r'''
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <limits>
 #include <new>
+#include <type_traits>
 using Frame = std::array<double,2>;
 constexpr double pi = 3.14159265358979323846;
 inline double clean(double x) noexcept {
@@ -51,8 +54,10 @@ inline double knee(double level,double threshold,double ratio) noexcept {
     return slope*(over+3.)*(over+3.)/12.;
 }
 struct Saturation {
-    double drive,normal; std::array<double,2> previous{};
-    explicit Saturation(double) noexcept:drive(cfg_drive),normal(std::tanh(drive)){}
+    double drive,normal; std::array<double,2> previous{},previousIntegral{};
+    explicit Saturation(double) noexcept:drive(cfg_drive),normal(std::tanh(drive)){
+        if constexpr(variant==3)previousIntegral.fill(integral(0.));
+    }
     double shape(double x)const noexcept{return std::tanh(drive*x)/normal;}
     double integral(double x)const noexcept {
         const double v=std::abs(drive*x);
@@ -66,6 +71,12 @@ struct Saturation {
                 // First-order antiderivative antialiasing. The midpoint limit
                 // avoids cancellation when consecutive samples coincide.
                 f[c]=std::abs(d)<1e-5?shape((x+p)*.5):(integral(x)-integral(p))/d;
+            }else if constexpr(variant==3){
+                // Reuse the exact previous antiderivative evaluation. Cache
+                // remains in step even on the small-difference fallback.
+                const double now=x==p?previousIntegral[c]:integral(x);
+                f[c]=std::abs(d)<1e-5?shape((x+p)*.5):(now-previousIntegral[c])/d;
+                previousIntegral[c]=now;
             }else{
                 // Four-point Gauss-Legendre integration over the input segment.
                 // An independent numerical challenger to the analytic integral.
@@ -78,18 +89,57 @@ struct Saturation {
         return f;
     }
 };
+// Exact same curve sampled at binary exponent/mantissa knots. Interpolate
+// in the positive detector domain. Table is initialized only in prepare.
+struct ReductionTable {
+    static_assert(sizeof(double)==8 && std::numeric_limits<double>::is_iec559);
+    static constexpr int mantissaBits=6, shift=52-mantissaBits;
+    static constexpr std::uint64_t mask=(std::uint64_t{1}<<shift)-1;
+    static constexpr std::uint64_t first=std::uint64_t(1023-32)<<mantissaBits;
+    static constexpr std::uint64_t last=std::uint64_t(1023+11)<<mantissaBits;
+    std::array<double,last-first+1> values{};
+    void prepare(bool squared)noexcept{
+        for(std::uint64_t i=first;i<=last;++i){
+            const std::uint64_t bits=i<<shift;double x=0.;
+            std::memcpy(&x,&bits,8);
+            const double level=squared?10.*std::log10(x):db(x);
+            values[i-first]=linear(-knee(level,cfg_threshold,cfg_ratio));
+        }
+    }
+    double read(double x)const noexcept{
+        std::uint64_t bits=0;std::memcpy(&bits,&x,8);
+        const auto key=bits>>shift;
+        if(key<first)return 1.;
+        if(key>=last)return values.back();
+        const auto i=key-first;
+        const double fraction=static_cast<double>(bits&mask)/static_cast<double>(std::uint64_t{1}<<shift);
+        return values[i]+fraction*(values[i+1]-values[i]);
+    }
+};
 struct Dynamics {
+    static constexpr bool squared=variant==2||variant==4;
+    static constexpr bool lut=variant==3||variant==4;
+    struct Empty {};
+    std::conditional_t<lut,ReductionTable,Empty> table;
     double a,r,ga,gr,env=0.,gain=1.;
     explicit Dynamics(double sr)noexcept:a(pole(sr,cfg_attack)),r(pole(sr,cfg_release)),
-        ga(pole(sr,3.)),gr(pole(sr,70.)){}
+        ga(pole(sr,3.)),gr(pole(sr,70.)){if constexpr(lut)prepareTable(table);}
+    template<class Table>static void prepareTable(Table& t)noexcept{if constexpr(lut)t.prepare(squared);}
+    template<class Table>static double reduction(const Table& t,double x)noexcept{
+        if constexpr(lut)return t.read(x);
+        else{
+            (void)t;
+            const double level=squared?10.*std::log10(std::max(x,1e-24)):db(x);
+            return linear(-knee(level,cfg_threshold,cfg_ratio));
+        }
+    }
     Frame process(Frame f)noexcept {
         const double peak=std::max(std::abs(f[0]),std::abs(f[1]));
-        const double detector=variant==2?peak*peak:peak;
+        const double detector=squared?peak*peak:peak;
         const double p=detector>env?a:r;
         env=p*env+(1.-p)*detector;
         if(env<1e-30)env=0.;
-        const double level=variant==2?10.*std::log10(std::max(env,1e-24)):db(env);
-        const double target=linear(-knee(level,cfg_threshold,cfg_ratio));
+        const double target=reduction(table,env);
         const double g=target<gain?ga:gr;
         gain=g*gain+(1.-g)*target;
         return {f[0]*gain,f[1]*gain};

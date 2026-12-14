@@ -152,8 +152,31 @@ class Battle(unittest.TestCase):
                     row['alias_gate_pass']=min(improvements)>3.
                 analytic=next(r for r in rows if r['candidate']=='adaa')
                 self.assertTrue(analytic['alias_gate_pass'])
+                cached=next(r for r in rows if r['candidate']=='adaa-cached')
+                self.assertTrue(cached['alias_gate_pass'])
+                # Held-out amplitude-modulated dual-tone and deterministic
+                # pseudorandom step bursts, not the spectral/step tuning fixtures.
+                import random
+                rng=random.Random(918273)
+                for sr in (44100,96000,192000):
+                    n=8192
+                    x=[(.05+.65*(.5+.5*math.sin(2*math.pi*7*i/sr)))*
+                       (.6*math.sin(2*math.pi*1733*i/sr)+.4*math.sin(2*math.pi*6329*i/sr))
+                       +.02*rng.uniform(-1.,1.) for i in range(n)]
+                    for i in range(0,n,233):x[i]=rng.choice([-.9,.9,0.])
+                    right=[v*.73 for v in reversed(x)]
+                    for family,old,new,limit in (
+                        ('saturation','adaa','adaa-cached',0.),
+                        ('compressor','peak','peak-lut',.00015),
+                        ('compressor','rms','rms-lut',.00015)):
+                        a,b,_=kernels[family,old].run(x,right,sr)
+                        aa,bb,_=kernels[family,new].run(x,right,sr)
+                        error=max(abs(v-w) for v,w in zip(a+b,aa+bb))
+                        self.assertLessEqual(error,limit)
+                        row=next(r for r in report['results'] if r['compiler']==version and r['effect']==family and r['candidate']==new)
+                        row.setdefault('heldout_max_abs_error',[]).append({'rate':sr,'max_abs_error':error,'reference':old})
         dest=Path(os.environ.get('FORGE_LAB_REPORT','forge-lab-report.json'))
         dest.write_text(json.dumps(report,indent=2,allow_nan=False)+'\n')
         for row in report['results']:
             print(row['compiler'],row['effect'],row['candidate'],round(row['median_ns_per_stereo_frame'],2),
-                  'alias_gain',row.get('alias_improvement_db'), 'metrics',row['measurements'],flush=True)
+                  'alias_gain',row.get('alias_improvement_db'), 'metrics',row['measurements'],'heldout',row.get('heldout_max_abs_error'),flush=True)
