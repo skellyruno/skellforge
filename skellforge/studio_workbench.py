@@ -17,6 +17,7 @@ import wave
 import zipfile
 from .factory_live_prompt import compile_prompt
 from .factory_qualify import qualify,worker_python,run_hidden
+from .factory_instant import descriptor,BIND
 
 VOCAL_PRODUCT='3a54ce13-c271-42ca-b50e-5b9a623309c3'
 VOCAL_ARCHIVE_SHA='4aaa9d2cab853336ce5ec8b5cdc5320f5f0e9bf1a36c92601122b71f7fd0ddc8'
@@ -160,19 +161,31 @@ print(json.dumps({'rate':rate,'frames':n,'dry':metrics(l,r),'wet':metrics(wetL,w
                   'difference_rms':math.sqrt(sum((x-y)**2 for x,y in zip(l+r,wetL+wetR))/(2*n)),
                   'source':'local WAV' if input_file else 'synthetic tone','listening_verified':False}))
 '''
-def audition(session,destination,input_file=None,*,values=None):
+def audition(session,destination,input_file=None,*,values=None,instant=False):
     # Only a binary built by this live session and still matching its digest.
-    binary=session.binary()
+    graph=None
+    if instant:
+        binary=Path(__file__).resolve().parents[2]/'runtime'/'forge-instant.dll'
+        if not binary.is_file():raise ValueError('Bundled instant runtime unavailable')
+        graph=descriptor(session.manifest)
+    else:binary=session.binary()
     snapshot=dict(session.values) if values is None else dict(values)
     if set(snapshot)!=set(session.values) or any(type(v) not in (int,float) or not math.isfinite(v) or not 0<=v<=1 for v in snapshot.values()):
         raise ValueError('Invalid audition snapshot')
     dest=Path(destination).resolve();dest.mkdir()
+    script=AUDITION
+    if instant:
+        script=BIND+'\n'+script.replace('binary,destination,params,input_file=sys.argv[1:]','binary,destination,params,input_file,graph=sys.argv[1:]')
+        script=script.replace("d.forge_host_create.argtypes=[c.c_double,c.c_size_t];d.forge_host_create.restype=c.c_void_p","")
+        script=script.replace('h=d.forge_host_create(rate,256)','h=prepare_instant(d,rate,256,json.loads(graph))')
+        script=script.replace('forge_host_destroy','forge_instant_destroy').replace('forge_host_process64','forge_instant_process64')
     try:
-        r=run_hidden([worker_python(),'-I','-c',AUDITION,str(binary),str(dest),
-                          json.dumps(snapshot),str(Path(input_file).resolve()) if input_file else ''],
+        r=run_hidden([worker_python(),'-I','-c',script,str(binary),str(dest),
+                          json.dumps(snapshot),str(Path(input_file).resolve()) if input_file else '']+([json.dumps(graph)] if instant else []),
                           capture_output=True,text=True,timeout=45)
         if r.returncode:raise RuntimeError(r.stderr[-3000:])
         result=json.loads(r.stdout)
+        result['runtime']='bundled-instant' if instant else 'qualified-generated'
         (dest/'ab-report.json').write_bytes(encode(result))
         return result
     except Exception:

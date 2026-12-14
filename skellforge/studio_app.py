@@ -104,7 +104,7 @@ class StudioApp:
         self.log=tk.Text(self.build_tab,bg=PANEL,fg=WHITE,relief="flat",font=("Consolas",10),state="disabled",wrap="word")
         self.log.pack(fill="both",expand=True,padx=16,pady=(0,12))
         self.label(self.audio,"OFFLINE A/B  /  LOCAL AUDIO ONLY",color=GREEN,size=13,bold=True).pack(anchor="w",padx=16,pady=(18,6))
-        self.label(self.audio,"Render dry and wet WAV from the qualified local DSP. Controls affect the render; no live DAW playback or listening approval.",color=MUTED,wraplength=900,justify="left").pack(anchor="w",padx=16)
+        self.label(self.audio,"Render dry and wet WAV from the bundled Instant engine or a qualified custom build. Controls affect the render; no live DAW playback.",color=MUTED,wraplength=900,justify="left").pack(anchor="w",padx=16)
         actions=tk.Frame(self.audio,bg=BG);actions.pack(fill="x",padx=16,pady=12)
         self.button(actions,"RENDER TEST TONE",lambda:self.render()).pack(side="left",padx=(0,6))
         self.button(actions,"RENDER LOCAL WAV",self.choose_wav,color=RAISED,fg=WHITE).pack(side="left",padx=6)
@@ -215,13 +215,14 @@ class StudioApp:
         if name:self.render(name)
     def render(self,input_file=None):
         if not self.session or self.busy:return
-        if not self.session.report:self.notify("Build and qualify this project first.",True);return
+        instant=not self.session.report and (Path(__file__).resolve().parents[2]/"runtime"/"forge-instant.dll").is_file()
+        if not self.session.report and not instant:self.notify("Build and qualify this project first, or use the packaged Instant runtime.",True);return
         folder=filedialog.askdirectory(title="Choose a folder for new dry/wet renders")
         if not folder:return
         import uuid
         dest=Path(folder)/("Forge-AB-"+uuid.uuid4().hex[:8]);session=self.session
         snapshot=dict(session.values)
-        self.start("audio",lambda:(dest,audition(session,dest,input_file,values=snapshot)))
+        self.start("audio",lambda:(dest,audition(session,dest,input_file,values=snapshot,instant=instant)))
     def export(self):
         if not self.session or self.busy:return
         dest=filedialog.asksaveasfilename(defaultextension=".zip",filetypes=[("Forge source ZIP","*.zip")])

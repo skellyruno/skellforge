@@ -22,7 +22,10 @@ if '--smoke' in sys.argv:
         app.root.update();app.create();app.root.update()
         assert len(app.session.values)==8 and len(app.modules.winfo_children())==3
         with tempfile.TemporaryDirectory() as tmp:
-            p=Path(tmp);report=app.session.build(p/'build')
+            p=Path(tmp)
+            instant=audition(app.session,p/'instant-ab',instant=True)
+            assert instant['runtime']=='bundled-instant' and instant['difference_rms']>0
+            report=app.session.build(p/'build')
             assert report['target']=='windows-portable-dev' and report['binary_name']=='graph.dll'
             ab=audition(app.session,p/'ab');assert ab['difference_rms']>0
             app.session.export(p/'project.zip')
@@ -56,6 +59,11 @@ def main():
     shutil.copytree(root/'skellforge',out/'app'/'skellforge',ignore=shutil.ignore_patterns('__pycache__','*.pyc'))
     (out/'studio_boot.py').write_text(BOOT,encoding='utf-8')
     build=out.parent/(out.name+'-launcher-build');build.mkdir()
+    # Compile the shared engine once at distribution build time, never on the user's PC.
+    subprocess.run([sys.executable,'-m','skellforge.factory_instant',str(build/'instant')],cwd=root,check=True,timeout=30)
+    subprocess.run(['cmake','-S',str(build/'instant'),'-B',str(build/'instant-build'),'-A','x64'],check=True,timeout=120)
+    subprocess.run(['cmake','--build',str(build/'instant-build'),'--config','Release'],check=True,timeout=120)
+    shutil.copy2(build/'instant-build'/'Release'/'forge-instant.dll',runtime/'forge-instant.dll')
     (build/'CMakeLists.txt').write_text('cmake_minimum_required(VERSION 3.20)\nproject(StudioLauncher LANGUAGES CXX)\nadd_executable(Studio WIN32 launcher.cpp)\ntarget_compile_features(Studio PRIVATE cxx_std_17)\nset_property(TARGET Studio PROPERTY MSVC_RUNTIME_LIBRARY MultiThreaded)\n',encoding='utf-8')
     shutil.copy2(root/'tools'/'studio_launcher.cpp',build/'launcher.cpp')
     subprocess.run(['cmake','-S',str(build),'-B',str(build/'build'),'-A','x64'],check=True,timeout=120)
@@ -64,7 +72,7 @@ def main():
     subprocess.run([str(exe),'--smoke'],check=True,timeout=260,cwd=out)
     result=json.loads((out/'smoke-result.json').read_text())
     if result!={'gui':'pass','compiled_dll':'pass','offline_ab':'pass','recall':'pass'}:raise RuntimeError('Incomplete smoke')
-    (out/'README.txt').write_text('Extract the entire folder. Open SkellForge Studio.exe. Python/Tk included. Local generated DLL compilation requires installed Visual Studio C++ build tools and CMake. This is a DEV workbench; Custom native VST3 export needs the pinned SkellNative checkout and local complete Steinberg SDK. Live device processing is not yet implemented.\n',encoding='utf-8')
+    (out/'README.txt').write_text('Extract the entire folder. Open SkellForge Studio.exe. Python/Tk and Instant original EQ/compressor/saturation runtime included. Instant audition requires no compiler. Advanced generated DLL compilation requires installed Visual Studio C++ build tools and CMake. This is a DEV workbench; Custom native VST3 export needs the pinned SkellNative checkout and local complete Steinberg SDK. Live device processing is not yet implemented.\n',encoding='utf-8')
     entries={x.relative_to(out).as_posix():hashlib.sha256(x.read_bytes()).hexdigest() for x in out.rglob('*') if x.is_file() and '__pycache__' not in x.parts}
     (out/'package-sha256.json').write_text(json.dumps(entries,indent=2),encoding='utf-8')
     print('PASS actual packaged executable, Tk startup, DLL build, offline A/B and recall')
