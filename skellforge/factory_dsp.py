@@ -1,0 +1,161 @@
+"""Bounded factory graph to portable C++17 DSP, not a plugin wrapper."""
+from __future__ import annotations
+
+import argparse
+import ctypes
+import math
+import pathlib
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+from .factory_v2 import Node, graph
+
+# Units and limits are part of the v1 component contract. Values are fixed
+# at generation time; host automation, state and wrapper integration are future work.
+LIMITS = {'gain': (-60., 24.), 'lowpass': (20., 20000.), 'saturate': (0.1, 8.)}
+
+
+def lower(nodes, edges, values):
+    ir = graph(nodes, edges)
+    by_id = {n['id']: n for n in ir['nodes']}
+    expected = {k for k, n in by_id.items() if n['kind'] in LIMITS}
+    if set(values) != expected:
+        raise ValueError('Supply exactly one value per parameterized node')
+    for k, n in by_id.items():
+        kind = n['kind']
+        if kind not in (*LIMITS, 'input', 'output', 'mix'):
+            raise ValueError('Unsupported component: ' + kind)
+        if k in expected:
+            v = values[k]
+            lo, hi = LIMITS[kind]
+            if type(v) not in (float, int) or not lo <= v <= hi:
+                raise ValueError('Parameter outside component contract')
+    incoming = {k: [] for k in by_id}
+    for a, b in ir['edges']:
+        incoming[b].append(a)
+    channels = by_id['input']['channels']
+    states, setup, process = [], [], []
+    for k in ir['order']:
+        kind = by_id[k]['kind']
+        if kind == 'input':
+            process.append('double v_input = clean(input[i]);')
+            continue
+        sources = ['v_' + x for x in incoming[k]]
+        src = sources[0]
+        if kind == 'gain':
+            states.append(f'double p_{k};')
+            setup.append(f'p_{k} = std::pow(10.0, {float(values[k])!r}/20.0);')
+            expr = f'{src} * s.p_{k}'
+        elif kind == 'saturate':
+            states.append(f'double p_{k};')
+            setup.append(f'p_{k} = {float(values[k])!r};')
+            expr = f'std::tanh({src} * s.p_{k}) / std::tanh(s.p_{k})'
+        elif kind == 'lowpass':
+            states.extend([f'double p_{k};', f'double z_{k}[{channels}] = {{}};'])
+            setup.append(f'p_{k} = -std::expm1(-6.283185307179586 * std::min({float(values[k])!r}, rate * 0.49) / rate);')
+            process.append(f's.z_{k}[c] = clean(s.z_{k}[c] + s.p_{k} * ({src} - s.z_{k}[c]));')
+            expr = f's.z_{k}[c]'
+        elif kind == 'mix':
+            expr = '(' + ' + '.join(sources) + f') / {len(sources)}.0'
+        else:
+            expr = src
+        process.append(f'double v_{k} = clean({expr});')
+    return '\n'.join([
+        '#include <algorithm>', '#include <cmath>', '#include <cstddef>', '#include <new>',
+        'static double clean(double x) noexcept { return std::isfinite(x) && std::abs(x) >= 1e-30 ? x : 0.0; }',
+        'struct State {', *states, 'explicit State(double rate) noexcept {',
+        '(void)rate;', *setup, '}', '};',
+        'extern "C" void* forge_create(double rate) noexcept {',
+        'if (!std::isfinite(rate) || rate < 8000 || rate > 384000) return nullptr;',
+        'return new (std::nothrow) State(rate);', '}',
+        'extern "C" void forge_destroy(void* ptr) noexcept { delete static_cast<State*>(ptr); }',
+        'extern "C" void forge_process(void* ptr, const double* input, double* output, std::size_t frames) noexcept {',
+        'if (!ptr || !input || !output) return;', 'auto& s = *static_cast<State*>(ptr); (void)s;',
+        f'for (std::size_t f=0; f<frames; ++f) for (unsigned c=0; c<{channels}; ++c) {{',
+        f'const auto i=f*{channels}+c;', *process, 'output[i]=v_output;', '}', '}', ''])
+
+
+def example():
+    nodes = [Node('input', 'input'), Node('trim', 'gain'), Node('tone', 'lowpass'),
+             Node('color', 'saturate'), Node('blend', 'mix'), Node('output', 'output')]
+    edges = [('input', 'trim'), ('trim', 'tone'), ('trim', 'color'),
+             ('tone', 'blend'), ('color', 'blend'), ('blend', 'output')]
+    return nodes, edges, {'trim': -6., 'tone': 3500., 'color': 1.7}
+
+
+class Tests(unittest.TestCase):
+    def test_contract(self):
+        n, e, v = example()
+        self.assertEqual(lower(n, e, v), lower(reversed(n), reversed(e), v))
+        for bad in ({}, {**v, 'trim': float('nan')}, {**v, 'tone': 99999}, {**v, 'color': True}):
+            with self.assertRaises(ValueError):
+                lower(n, e, bad)
+        with self.assertRaises(ValueError):
+            lower([Node('input','input'), Node('x','delay'), Node('output','output')], [('input','x'),('x','output')], {})
+
+    def test_compiled_audio(self):
+        compilers = [x for x in ('g++', 'clang++') if shutil.which(x)]
+        if not compilers:
+            self.skipTest('No C++ compiler')
+        with tempfile.TemporaryDirectory() as tmp:
+            src = pathlib.Path(tmp) / 'dsp.cpp'
+            src.write_text(lower(*example()), encoding='utf-8')
+            for compiler in compilers:
+                with self.subTest(compiler=compiler):
+                    lib = pathlib.Path(tmp) / (compiler + '.so')
+                    subprocess.run([compiler, '-std=c++17','-O2','-Wall','-Wextra','-Werror','-shared','-fPIC',str(src),'-o',str(lib)], check=True)
+                    dll = ctypes.CDLL(str(lib))
+                    dll.forge_create.argtypes = [ctypes.c_double]
+                    dll.forge_create.restype = ctypes.c_void_p
+                    dll.forge_destroy.argtypes = [ctypes.c_void_p]
+                    ptr = ctypes.POINTER(ctypes.c_double)
+                    dll.forge_process.argtypes = [ctypes.c_void_p,ptr,ptr,ctypes.c_size_t]
+                    dll.forge_process.restype = dll.forge_destroy.restype = None
+                    self.assertFalse(dll.forge_create(float('nan')))
+                    for rate in (44100,48000,96000,192000):
+                        data = [0.7*math.sin(i*.071) if i%2 == 0 else 0.0 for i in range(2048)]
+                        data[16] = float('nan')
+                        gain = 10**(-6/20)
+                        coef = -math.expm1(-2*math.pi*3500/rate)
+                        state = [0.,0.]
+                        expected = []
+                        for i, x in enumerate(data):
+                            x = (x if math.isfinite(x) else 0.)*gain
+                            c = i%2
+                            state[c] += coef*(x-state[c])
+                            expected.append((state[c]+math.tanh(x*1.7)/math.tanh(1.7))/2)
+                        for block in (1,17,256,1024):
+                            handle = dll.forge_create(rate)
+                            self.assertTrue(handle)
+                            actual = []
+                            try:
+                                for start in range(0,len(data),2*block):
+                                    part = data[start:start+2*block]
+                                    buf = (ctypes.c_double*len(part))(*part)
+                                    dll.forge_process(handle,buf,buf,len(part)//2)
+                                    actual.extend(buf)
+                            finally:
+                                dll.forge_destroy(handle)
+                            self.assertTrue(all(math.isfinite(x) for x in actual))
+                            self.assertLess(max(abs(a-b) for a,b in zip(actual,expected)), 1e-12)
+                            self.assertTrue(all(x == 0 for x in actual[1::2]))
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--self-test', action='store_true')
+    p.add_argument('--emit-example', type=pathlib.Path)
+    args = p.parse_args()
+    if args.self_test:
+        return 0 if unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(Tests)).wasSuccessful() else 1
+    if not args.emit_example:
+        p.error('Choose --self-test or --emit-example')
+    with args.emit_example.open('x', encoding='utf-8') as out:
+        out.write(lower(*example()))
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
