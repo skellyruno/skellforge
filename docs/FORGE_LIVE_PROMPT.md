@@ -1,0 +1,3 @@
+# Interactive original research and named prompt compiler
+
+New opt-in original-live strategy for TPT bell, peak compressor and ADAA saturation. All eight original controls are smoothed over a 15 ms time constant; EQ coefficients update every 16 samples. Dynamic compressor and ADAA are separate candidates, not the optimized fixed LUT/cached champions. ADAA uses the same drive for both endpoints. No source changes to previous pinned native product. Prompt parser accepts named semicolon-separated effect stages, validates units and ranges, produces the full hybrid host project and per-effect UI module metadata. It is a constrained language rather than unrestricted AI. New native rendering and live versions of other experimental algorithms remain unqualified.

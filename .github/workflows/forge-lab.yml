@@ -9,6 +9,9 @@ on:
       - 'skellforge/factory_search.py'
       - 'tests/test_factory_search.py'
       - 'tests/test_factory_original_chain.py'
+      - 'skellforge/factory_live.py'
+      - 'skellforge/factory_live_prompt.py'
+      - 'tests/test_factory_live_prompt.py'
       - '.github/workflows/forge-lab.yml'
 concurrency:
   group: forge-lab-${{ github.event.pull_request.number }}
@@ -62,3 +65,7 @@ jobs:
           name: Forge-automatic-optimization-report
           path: forge-search-report.json
           if-no-files-found: error
+      - name: Qualify text-generated adjustable original DSP
+        env:
+          FORGE_LIVE_TEST: '1'
+        run: python -m unittest discover -s tests -p test_factory_live_prompt.py -v

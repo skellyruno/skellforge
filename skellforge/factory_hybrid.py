@@ -17,6 +17,7 @@ from .factory_core_chain import generate as core_generate, CORE_REV, FLANG_REV
 from .factory_lab import generate as lab_generate
 from .factory_temporal import generate as temporal_generate, FAMILIES
 from .factory_project import load
+from .factory_live import generate as live_generate
 
 def scoped(source,prefix,old):
     # These are reviewed generated sources, not arbitrary C++. Keep all
@@ -39,9 +40,9 @@ def generate(spec):
         raise ValueError('Hybrid chain requires 1..12 stereo components')
     names=set(); groups=[]; canonical=[]
     for n in chain:
-        if not isinstance(n,dict) or n.get('source') not in ('reuse','original'):
+        if not isinstance(n,dict) or n.get('source') not in ('reuse','original','original-live'):
             raise ValueError('Component must explicitly choose reuse or original')
-        expected={'id','source','kind','values'}|({'candidate'} if n['source']=='original' else set())
+        expected={'id','source','kind','values'}|({'candidate'} if n['source']!='reuse' else set())
         if set(n)!=expected or not isinstance(n['values'],dict):
             raise ValueError('Invalid component fields')
         name=token(n['id']);kind=token(n['kind'])
@@ -55,15 +56,16 @@ def generate(spec):
             if groups and groups[-1][0]=='reuse' and len(groups[-1][1])<8:
                 groups[-1][1].append(entry)
             else:groups.append(('reuse',[entry]))
-        else:groups.append(('original',dict(n)))
+        else:groups.append((n['source'],dict(n)))
     if sum(n['kind']=='pitch' for n in chain)>1:
         raise ValueError('Only one pitch stage is supported')
     files={};stages=[];parameters=[];creation=[];declarations=[];creates=[];destroys=[];latencies=[];dispatch=[];calls={32:[],64:[]}
     seen=set()
     for i,(origin,entry) in enumerate(groups):
         prefix=f'forge_stage_{i:02d}'
-        if origin=='reuse':
-            src,m=core_generate({'schema':1,'product_uuid':product,'variant':variant,'chain':entry})
+        if origin in ('reuse','original-live'):
+            if origin=='reuse':src,m=core_generate({'schema':1,'product_uuid':product,'variant':variant,'chain':entry})
+            else:src,m=live_generate(product,entry)
             old='forge_core'
             for p in m['parameters']:
                 if p['id'] in seen:raise ValueError('Cross-stage parameter collision')
