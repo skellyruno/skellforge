@@ -6,6 +6,7 @@ designer remains on its original branch; no old-schema project is rewritten.
 from __future__ import annotations
 import queue
 import threading
+import sys
 import tkinter as tk
 import tempfile
 from pathlib import Path
@@ -34,6 +35,7 @@ class StudioApp:
         self.events=queue.SimpleQueue()
         self.work=tempfile.TemporaryDirectory(prefix="skellforge-studio-")
         self.serial=0
+        self.latest_audio=None
         self._setup_styles()
         self._render_shell()
         self.root.after(100,self._poll)
@@ -97,7 +99,7 @@ class StudioApp:
         self.modules.bind("<Configure>",lambda e:self.canvas.configure(scrollregion=self.canvas.bbox("all")))
         self.canvas.bind("<Configure>",lambda e:self.canvas.itemconfigure(self.window,width=e.width))
         self.label(self.build_tab,"LOCAL QUALIFICATION",color=GREEN,size=13,bold=True).pack(anchor="w",padx=16,pady=(18,6))
-        self.label(self.build_tab,"Original EQ / compressor / saturation only. Linux installed compiler. Windows native export uses the verified recipe.",color=MUTED,size=10,wraplength=900,justify="left").pack(anchor="w",padx=16)
+        self.label(self.build_tab,"Original EQ / compressor / saturation. Uses installed MSVC + CMake on Windows, or GCC/Clang on Linux. Native VST3 export remains recipe-only.",color=MUTED,size=10,wraplength=900,justify="left").pack(anchor="w",padx=16)
         self.build_btn=self.button(self.build_tab,"BUILD + OPTIMIZE",self.build);self.build_btn.pack(anchor="w",padx=16,pady=12)
         self.log=tk.Text(self.build_tab,bg=PANEL,fg=WHITE,relief="flat",font=("Consolas",10),state="disabled",wrap="word")
         self.log.pack(fill="both",expand=True,padx=16,pady=(0,12))
@@ -108,6 +110,10 @@ class StudioApp:
         self.button(actions,"RENDER LOCAL WAV",self.choose_wav,color=RAISED,fg=WHITE).pack(side="left",padx=6)
         self.button(actions,"EXPORT SOURCE / DEV ZIP",self.export,color=RAISED,fg=GREEN).pack(side="left",padx=6)
         self.button(actions,"COPY VERIFIED VST3",self.export_native,color=RAISED,fg=WHITE).pack(side="left",padx=6)
+        playback=tk.Frame(self.audio,bg=BG);playback.pack(fill="x",padx=16,pady=(0,8))
+        self.button(playback,"PLAY DRY",lambda:self.play("dry"),color=RAISED,fg=WHITE).pack(side="left",padx=(0,6))
+        self.button(playback,"PLAY WET",lambda:self.play("wet"),color=RAISED,fg=GREEN).pack(side="left",padx=6)
+        self.button(playback,"STOP",self.stop_audio,color=RAISED,fg=WHITE).pack(side="left",padx=6)
         self.audio_result=tk.Text(self.audio,bg=PANEL,fg=WHITE,relief="flat",font=("Consolas",10),state="disabled",wrap="word")
         self.audio_result.pack(fill="both",expand=True,padx=16,pady=(0,12))
         self.status=self.label(self.root,"Ready  •  no network or automatic installation",color=MUTED)
@@ -125,7 +131,7 @@ class StudioApp:
                 self.notify("This prompt is already open; adjust controls or export.");return
             if self.session and not messagebox.askyesno("New project","Replace this in-memory project? Export first to retain it.",parent=self.root):return
             session=Session(prompt,product)
-            self.session=session
+            self.stop_audio();self.latest_audio=None;self.session=session
             if verified:self.prompt.delete(0,"end");self.prompt.insert(0,prompt)
             self.draw_modules();self.tabs.select(self.design)
             self.notify("Project generated. No native build has been claimed.")
@@ -137,7 +143,7 @@ class StudioApp:
         try:
             session=Session.open(path)
             if self.session and not messagebox.askyesno("Open project","Replace this in-memory project?",parent=self.root):return
-            self.session=session
+            self.stop_audio();self.latest_audio=None;self.session=session
             self.prompt.delete(0,"end");self.prompt.insert(0,session.prompt)
             self.draw_modules();self.tabs.select(self.design)
             self.notify("Project and preset restored. Rebuild to qualify; imported binaries are not loaded.")
@@ -189,6 +195,19 @@ class StudioApp:
         session=self.session;dest=self.next_path("build")
         self.tabs.select(self.build_tab);self.write(self.log,"Compiling reviewed candidates and qualifying audio...")
         self.start("build",lambda:session.build(dest))
+    def play(self,which):
+        if not self.latest_audio or self.busy:return
+        if sys.platform!="win32":
+            self.notify("Integrated WAV playback is Windows-only; open the render files locally.",True);return
+        import winsound
+        try:
+            winsound.PlaySound(str(self.latest_audio/(which+".wav")),winsound.SND_FILENAME|winsound.SND_ASYNC|winsound.SND_NODEFAULT)
+            self.notify("Playing rendered "+which+" audio (not live processing).")
+        except RuntimeError as exc:self.notify(str(exc),True)
+    def stop_audio(self):
+        if sys.platform=="win32":
+            import winsound
+            winsound.PlaySound(None,0)
     def choose_wav(self):
         if self.busy or not self.session:return
         name=filedialog.askopenfilename(filetypes=[("PCM WAV","*.wav")])
@@ -224,14 +243,14 @@ class StudioApp:
             if kind=="build":
                 self.write(self.log,json.dumps(result,indent=2));self.notify("Qualified portable DEV library: "+result['selected'])
             elif kind=="audio":
-                dest,report=result;self.write(self.audio_result,str(dest)+"\n"+json.dumps(report,indent=2))
+                dest,report=result;self.latest_audio=dest;self.write(self.audio_result,str(dest)+"\n"+json.dumps(report,indent=2))
                 self.notify("Dry and wet WAV rendered locally. Open them in your audio player.")
             else:self.write(self.log,"ERROR: "+result);self.notify(result,True)
         self.root.after(100,self._poll)
     def _close(self):
         if self.busy:self.notify("Finish the local operation before closing.",True);return
         if self.session and not messagebox.askyesno("Close Studio","Close this in-memory project? Export it first to retain changes.",parent=self.root):return
-        self.work.cleanup();self.root.destroy()
+        self.stop_audio();self.work.cleanup();self.root.destroy()
     def run(self):self.root.mainloop()
 
 def main():StudioApp().run()

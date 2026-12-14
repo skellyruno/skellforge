@@ -16,7 +16,7 @@ import uuid
 import wave
 import zipfile
 from .factory_live_prompt import compile_prompt
-from .factory_qualify import qualify
+from .factory_qualify import qualify,worker_python,run_hidden
 
 VOCAL_PRODUCT='3a54ce13-c271-42ca-b50e-5b9a623309c3'
 VOCAL_ARCHIVE_SHA='4aaa9d2cab853336ce5ec8b5cdc5320f5f0e9bf1a36c92601122b71f7fd0ddc8'
@@ -37,7 +37,7 @@ class Session:
     def preset(self):
         return bytes.fromhex(self.manifest['host_state_fingerprint'])+struct.pack(
             '<'+'d'*len(self.values),*(self.values[p['id']] for p in self.manifest['parameters']))
-    def build(self,destination,compiler='g++'):
+    def build(self,destination,compiler='auto'):
         destination=Path(destination).resolve()
         report=qualify(self.prompt,self.spec['product_uuid'],destination,compiler)
         actual=json.loads((destination/'manifest.json').read_text())
@@ -47,7 +47,7 @@ class Session:
         return report
     def binary(self):
         if self.build_dir is None or not self.report:raise ValueError('Build and qualify this project first')
-        p=self.build_dir/'graph.so'
+        p=self.build_dir/self.report.get('binary_name','graph.so')
         if sha(p.read_bytes())!=self.report['candidates'][self.report['selected']]['binary_sha256']:
             raise ValueError('Qualified binary changed')
         return p
@@ -87,7 +87,7 @@ class Session:
         if self.report:
             binary=self.binary()
             contents['qualification.json']=encode(self.report)
-            contents['qualified/graph.so']=binary.read_bytes()
+            contents['qualified/'+binary.name]=binary.read_bytes()
             compiled=json.loads((self.build_dir/'manifest.json').read_text())
             contents['qualified/manifest.json']=encode(compiled)
             # Retain the actual selected sources, not just the unfused reference.
@@ -168,7 +168,7 @@ def audition(session,destination,input_file=None,*,values=None):
         raise ValueError('Invalid audition snapshot')
     dest=Path(destination).resolve();dest.mkdir()
     try:
-        r=subprocess.run([sys.executable,'-I','-c',AUDITION,str(binary),str(dest),
+        r=run_hidden([worker_python(),'-I','-c',AUDITION,str(binary),str(dest),
                           json.dumps(snapshot),str(Path(input_file).resolve()) if input_file else ''],
                           capture_output=True,text=True,timeout=45)
         if r.returncode:raise RuntimeError(r.stderr[-3000:])

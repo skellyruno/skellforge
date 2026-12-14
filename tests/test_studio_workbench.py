@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import sys
 import tempfile
 import unittest
 import wave
@@ -25,7 +26,7 @@ class Contracts(unittest.TestCase):
             with self.assertRaises(FileExistsError):s.export(dest)
             with self.assertRaises(ValueError):s.export_native(dest,Path(tmp)/'fake.zip')
 
-@unittest.skipUnless(os.environ.get('FORGE_STUDIO_TEST') and shutil.which('g++'),'Dedicated compiled Studio qualification')
+@unittest.skipUnless(os.environ.get('FORGE_STUDIO_TEST') and (shutil.which('cmake') if sys.platform=='win32' else shutil.which('g++')),'Dedicated compiled Studio qualification')
 class Compiled(unittest.TestCase):
     def test_actual_audition(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -40,7 +41,7 @@ class Compiled(unittest.TestCase):
             self.assertEqual(r2['source'],'local WAV');self.assertNotEqual((root/'ab'/'wet.wav').read_bytes(),(root/'ab2'/'wet.wav').read_bytes())
             s.export(root/'dev.zip')
             with zipfile.ZipFile(root/'dev.zip') as z:
-                self.assertIn('qualified/graph.so',z.namelist());self.assertNotIn('wet.wav',z.namelist())
-            (root/'build'/'graph.so').write_bytes(b'changed')
+                self.assertIn('qualified/'+report['binary_name'],z.namelist());self.assertNotIn('wet.wav',z.namelist())
+            (root/'build'/report['binary_name']).write_bytes(b'changed')
             with self.assertRaises(ValueError):audition(s,root/'invalid')
             print('PASS actual Studio compiled DSP A/B, safe export and binary tamper rejection',flush=True)

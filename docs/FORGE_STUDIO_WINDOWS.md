@@ -1,0 +1,3 @@
+# Windows Studio DEV path
+
+Local compiler selection now chooses installed CMake/MSVC x64 on Windows and GCC on Linux. Explicit ABI exports, strict FP, isolated worker, identical 16 fixtures, no dependency downloads. A new Windows executable launcher uses a private copy of installed Python/Tk with the same workbench source and runs a package smoke test before artifact publication. The toolchain is not bundled; users need local Visual Studio C++ tools and CMake for builds. Windows WAV playback uses asynchronous winsound on already rendered dry/wet files, not live audio or ASIO. No arbitrary VST3 export or listening qualification claim. Prior Linux and native VST3 paths remain intact.

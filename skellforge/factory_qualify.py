@@ -1,6 +1,6 @@
 """One-command local build and qualification for original adjustable DSP.
 
-Linux portable DEV libraries only, not VST3s. Never execute user-supplied
+Windows and Linux portable DEV libraries only, not VST3s. Never execute user-supplied
 source, download a compiler or silently change a project identity.
 """
 from __future__ import annotations
@@ -76,22 +76,70 @@ print(json.dumps({"fixture_sha256":results,"median_ns_per_stereo_frame":statisti
 def write_json(path,data):
     path.write_text(json.dumps(data,indent=2,allow_nan=False)+'\n',encoding='utf-8')
 
+def binary_name():
+    return 'graph.dll' if sys.platform=='win32' else 'graph.so'
+
+def worker_python():
+    # A windowed launcher must still use a console Python for captured stdout.
+    p=Path(sys.executable)
+    sibling=p.with_name('python.exe')
+    return str(sibling if sys.platform=='win32' and sibling.is_file() else p)
+
+def run_hidden(args,**kwargs):
+    if sys.platform=='win32':kwargs['creationflags']=subprocess.CREATE_NO_WINDOW
+    return subprocess.run(args,**kwargs)
+
+def compiler_for(request='auto'):
+    if request=='auto':request='msvc' if sys.platform=='win32' else 'g++'
+    if sys.platform=='win32' and request=='msvc':
+        if not shutil.which('cmake'):raise ValueError('Install or select local CMake and Visual Studio C++ build tools')
+        return 'msvc'
+    if sys.platform.startswith('linux') and request in ('g++','clang++'):
+        cc=shutil.which(request)
+        if cc:return cc
+    raise ValueError('Supported local toolchain unavailable')
+
 def build_one(root,files,manifest,compiler):
     root.mkdir()
     for name,source in files.items():
         if not re.fullmatch(r'[a-z0-9_]+\.cpp',name):raise ValueError('Unexpected source filename')
         (root/name).write_text(source,encoding='utf-8',newline='\n')
     write_json(root/'manifest.json',manifest)
-    binary=root/'graph.so'
-    args=[compiler,'-std=c++17','-O3','-fno-fast-math','-ffp-contract=off','-shared','-fPIC',
-          *[str(root/name) for name in sorted(files)],'-o',str(binary)]
-    result=subprocess.run(args,capture_output=True,text=True,timeout=120)
-    (root/'compiler.log').write_text(result.stdout+result.stderr,encoding='utf-8')
-    if result.returncode:raise RuntimeError('Compilation failed: '+result.stderr[-3000:])
+    binary=root/binary_name()
+    if compiler=='msvc':
+        # Reviewed ABI, not arbitrary export-all-symbols or downloaded SDK.
+        exports=('create','destroy','latency','parameter_count','parameter_id','parameter_get',
+                 'process32','process64','state_size','state_save','state_restore')
+        (root/'graph.def').write_text('EXPORTS\n'+''.join('    forge_host_'+x+'\n' for x in exports),encoding='ascii')
+        cmake='''cmake_minimum_required(VERSION 3.20)
+project(ForgePortable LANGUAGES CXX)
+if(NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+  message(FATAL_ERROR "Requires MSVC x64")
+endif()
+add_library(graph SHARED '''+' '.join(sorted(files))+''' graph.def)
+target_compile_features(graph PRIVATE cxx_std_17)
+target_compile_options(graph PRIVATE /O2 /fp:strict)
+set_target_properties(graph PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded" RUNTIME_OUTPUT_DIRECTORY_RELEASE "''' + str(root.as_posix()) + '''")
+'''
+        # Root is a private temporary directory. Use a relative output path to
+        # avoid interpolating any user-supplied directory into CMake syntax.
+        cmake=cmake.replace(str(root.as_posix()),'${CMAKE_CURRENT_SOURCE_DIR}')
+        (root/'CMakeLists.txt').write_text(cmake,encoding='utf-8')
+        commands=[['cmake','-S',str(root),'-B',str(root/'build'),'-A','x64'],
+                  ['cmake','--build',str(root/'build'),'--config','Release','--parallel','2']]
+    else:
+        commands=[[compiler,'-std=c++17','-O3','-fno-fast-math','-ffp-contract=off','-shared','-fPIC',
+                   *[str(root/name) for name in sorted(files)],'-o',str(binary)]]
+    with (root/'compiler.log').open('w',encoding='utf-8') as log:
+        for args in commands:
+            result=run_hidden(args,capture_output=True,text=True,errors='replace',timeout=180,cwd=root)
+            log.write(result.stdout+result.stderr)
+            if result.returncode:raise RuntimeError('Compilation failed: '+(result.stdout+result.stderr)[-3000:])
+    if not binary.is_file():raise RuntimeError('Compiler did not create the expected binary')
     return binary
 
 def probe(binary,manifest):
-    r=subprocess.run([sys.executable,'-I','-c',WORKER,str(binary),str(manifest)],
+    r=run_hidden([worker_python(),'-I','-c',WORKER,str(binary),str(manifest)],
                      capture_output=True,text=True,timeout=45)
     if r.returncode:raise RuntimeError('Qualification worker failed: '+r.stderr[-3000:])
     data=json.loads(r.stdout)
@@ -102,19 +150,16 @@ def probe(binary,manifest):
     if type(t) not in (int,float) or not math.isfinite(t) or t<=0:raise RuntimeError('Invalid timing')
     return data
 
-def qualify(prompt,product,out,compiler='g++'):
-    if not sys.platform.startswith('linux'):raise ValueError('Portable DEV builder currently requires Linux')
-    if compiler not in ('g++','clang++'):raise ValueError('Unsupported compiler')
-    cc=shutil.which(compiler)
-    if not cc:raise ValueError('Local compiler not installed')
+def qualify(prompt,product,out,compiler='auto'):
+    cc=compiler_for(compiler)
     out=Path(out).resolve()
     if out.exists():raise FileExistsError(out)
     spec=parse(prompt,product)
     if any(n['source']!='original-live' for n in spec['chain']):
         raise ValueError('This local builder supports original adjustable EQ, compressor and saturation only')
     reference,m=serial(spec);candidate,cm=fused(spec)
-    report={'schema':1,'product_uuid':m['product_uuid'],'compiler':subprocess.check_output([cc,'--version'],text=True,timeout=10).splitlines()[0],
-            'target':'linux-portable-dev','release_qualified':False,'vst3_export_verified':False,'candidates':{}}
+    report={'schema':1,'product_uuid':m['product_uuid'],'compiler':('MSVC x64 via local CMake' if cc=='msvc' else subprocess.check_output([cc,'--version'],text=True,timeout=10).splitlines()[0]),
+            'binary_name':binary_name(),'target':'windows-portable-dev' if sys.platform=='win32' else 'linux-portable-dev','release_qualified':False,'vst3_export_verified':False,'candidates':{}}
     with tempfile.TemporaryDirectory(prefix='forge-qualify-') as tmp:
         root=Path(tmp);a=root/'serial';b=root/'fused'
         ref=build_one(a,reference,m,cc)
@@ -146,7 +191,9 @@ def qualify(prompt,product,out,compiler='g++'):
         # Exclusive directory creation protects an existing project.
         out.mkdir()
         chosen=root/selected
-        for path in chosen.iterdir():shutil.copy2(path,out/path.name)
+        for path in chosen.iterdir():
+            if path.is_file() and path.suffix in ('.cpp','.json','.so','.dll','.log','.def','.txt'):
+                shutil.copy2(path,out/path.name)
         for name in ('serial','fused'):
             log=root/name/'compiler.log'
             if log.exists():shutil.copy2(log,out/(name+'-compiler.log'))
@@ -156,7 +203,7 @@ def qualify(prompt,product,out,compiler='g++'):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--prompt',required=True);p.add_argument('--product')
-    p.add_argument('--out',type=Path,required=True);p.add_argument('--compiler',choices=('g++','clang++'),default='g++')
+    p.add_argument('--out',type=Path,required=True);p.add_argument('--compiler',choices=('auto','msvc','g++','clang++'),default='auto')
     a=p.parse_args()
     try:
         r=qualify(a.prompt,a.product or str(uuid.uuid4()),a.out,a.compiler)

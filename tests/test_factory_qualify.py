@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -10,7 +11,7 @@ from skellforge.factory_qualify import qualify,build_one
 
 PRODUCT='3a54ce13-c271-42ca-b50e-5b9a623309c3'
 PROMPT='Build a plugin with EQ (gain 2 dB), compressor and saturation'
-@unittest.skipUnless(os.environ.get('FORGE_LOCAL_BUILD_TEST') and shutil.which('g++'),'Dedicated Linux qualification')
+@unittest.skipUnless(os.environ.get('FORGE_LOCAL_BUILD_TEST') and (shutil.which('cmake') if sys.platform=='win32' else shutil.which('g++')),'Dedicated Linux qualification')
 class Compiled(unittest.TestCase):
     def test_real_build_and_repair(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -19,7 +20,7 @@ class Compiled(unittest.TestCase):
             self.assertIn(report['selected'],('serial','fused'))
             self.assertFalse(report['vst3_export_verified'])
             self.assertEqual(len(report['candidates']['serial']['fixture_sha256']),16)
-            self.assertEqual(hashlib.sha256((out/'graph.so').read_bytes()).hexdigest(),report['candidates'][report['selected']]['binary_sha256'])
+            self.assertEqual(hashlib.sha256((out/report['binary_name']).read_bytes()).hexdigest(),report['candidates'][report['selected']]['binary_sha256'])
             self.assertEqual(json.loads((out/'project.json').read_text())['product_uuid'],PRODUCT)
             with self.assertRaises(FileExistsError):qualify(PROMPT,PRODUCT,out)
             with self.assertRaises(ValueError):qualify('Build a vocal suite',PRODUCT,Path(tmp)/'unsupported')
