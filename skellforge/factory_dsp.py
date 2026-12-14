@@ -49,9 +49,10 @@ def lower(nodes, edges, values):
             setup.append(f'p_{k} = std::pow(10.0, {float(values[k])!r}/20.0);')
             expr = f'{src} * s.p_{k}'
         elif kind == 'saturate':
-            states.append(f'double p_{k};')
+            states.extend([f'double p_{k};', f'double norm_{k};'])
             setup.append(f'p_{k} = {float(values[k])!r};')
-            expr = f'std::tanh({src} * s.p_{k}) / std::tanh(s.p_{k})'
+            setup.append(f'norm_{k} = std::tanh(p_{k});')
+            expr = f'std::tanh({src} * s.p_{k}) / s.norm_{k}'
         elif kind == 'lowpass':
             states.extend([f'double p_{k};', f'double z_{k}[{channels}] = {{}};'])
             setup.append(f'p_{k} = -std::expm1(-6.283185307179586 * std::min({float(values[k])!r}, rate * 0.49) / rate);')
@@ -61,7 +62,11 @@ def lower(nodes, edges, values):
             expr = '(' + ' + '.join(sources) + f') / {len(sources)}.0'
         else:
             expr = src
-        process.append(f'double v_{k} = clean({expr});')
+        # Output and the lowpass state already passed the identical clean gate.
+        if kind in ('lowpass', 'output'):
+            process.append(f'double v_{k} = {expr};')
+        else:
+            process.append(f'double v_{k} = clean({expr});')
     return '\n'.join([
         '#include <algorithm>', '#include <cmath>', '#include <cstddef>', '#include <new>',
         'static double clean(double x) noexcept { return std::isfinite(x) && std::abs(x) >= 1e-30 ? x : 0.0; }',
@@ -94,6 +99,14 @@ class Tests(unittest.TestCase):
                 lower(n, e, bad)
         with self.assertRaises(ValueError):
             lower([Node('input','input'), Node('x','delay'), Node('output','output')], [('input','x'),('x','output')], {})
+
+    def test_fixed_parameter_hoisting(self):
+        source = lower(*example())
+        self.assertIn('norm_color = std::tanh(p_color);', source)
+        self.assertIn('std::tanh(v_trim * s.p_color) / s.norm_color', source)
+        self.assertNotIn('std::tanh(s.p_color)', source)
+        self.assertIn('double v_output = v_blend;', source)
+        self.assertIn('double v_tone = s.z_tone[c];', source)
 
     def test_compiled_audio(self):
         compilers = [x for x in ('g++', 'clang++') if shutil.which(x)]
