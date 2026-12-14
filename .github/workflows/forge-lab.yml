@@ -4,6 +4,8 @@ on:
     paths:
       - 'skellforge/factory_lab.py'
       - 'tests/test_factory_lab.py'
+      - 'skellforge/factory_temporal.py'
+      - 'tests/test_factory_temporal.py'
       - '.github/workflows/forge-lab.yml'
 concurrency:
   group: forge-lab-${{ github.event.pull_request.number }}
@@ -32,4 +34,13 @@ jobs:
         with:
           name: Forge-original-DSP-battle-report
           path: forge-lab-report.json
+          if-no-files-found: error
+      - name: Qualify independent temporal and pitch kernels
+        env:
+          FORGE_TEMPORAL_REPORT: forge-temporal-report.json
+        run: python -m unittest discover -s tests -p test_factory_temporal.py -v
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Forge-temporal-research-report
+          path: forge-temporal-report.json
           if-no-files-found: error

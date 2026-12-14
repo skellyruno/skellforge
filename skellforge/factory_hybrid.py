@@ -15,6 +15,7 @@ from .factory_identity import canonical_uuid, class_ids
 from .factory_v2 import token
 from .factory_core_chain import generate as core_generate, CORE_REV, FLANG_REV
 from .factory_lab import generate as lab_generate
+from .factory_temporal import generate as temporal_generate, FAMILIES
 from .factory_project import load
 
 def scoped(source,prefix,old):
@@ -73,7 +74,10 @@ def generate(spec):
                                  f'unsigned {prefix}_latency(void*) noexcept;'])
             latencies.append(f'{prefix}_latency(s.states[{i}])')
         else:
-            src,m=lab_generate(entry['kind'],entry['candidate'],entry['values'])
+            if entry['kind']=='pitch':
+                raise ValueError('Research pitch has variable delay; not qualified for hybrid PDC')
+            emitter=temporal_generate if entry['kind'] in FAMILIES else lab_generate
+            src,m=emitter(entry['kind'],entry['candidate'],entry['values'])
             old='lab'
             creation.extend({'key':entry['id']+'--'+k,'value':v,'origin':'original-fixed'} for k,v in m['settings'].items())
         name=prefix+'.cpp';files[name]=scoped(src,prefix,old)
