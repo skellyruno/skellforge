@@ -1,0 +1,30 @@
+name: Forge pinned SkellCore graph qualification
+on:
+  pull_request:
+    paths:
+      - 'skellforge/factory_core_chain.py'
+      - 'examples/forge-core-channel.json'
+      - 'tests/test_factory_core_chain.py'
+      - '.github/workflows/forge-core-chain.yml'
+concurrency:
+  group: forge-core-chain-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  actual-core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          repository: skellyruno/skellcore-vst-template
+          ref: 6d3fd06b82225ab8f831510b7e46e7349526bcc6
+          path: references/skellcore
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Generate and compile actual pinned DSP components
+        env:
+          SKELLCORE_SOURCE: ${{ github.workspace }}/references/skellcore
+        run: python -m unittest discover -s tests -p test_factory_core_chain.py -v

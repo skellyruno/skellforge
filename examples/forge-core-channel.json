@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "product_uuid": "5f241a80-d716-4ce8-b5c9-9146df3a8021",
+  "variant": "core-dev",
+  "chain": [
+    {
+      "id": "trim",
+      "kind": "gain",
+      "values": {
+        "db": -3
+      }
+    },
+    {
+      "id": "bass",
+      "kind": "low-shelf",
+      "values": {
+        "db": 3
+      }
+    },
+    {
+      "id": "glue",
+      "kind": "compressor",
+      "values": {
+        "amount": 0.65
+      }
+    },
+    {
+      "id": "air",
+      "kind": "high-shelf",
+      "values": {
+        "db": 2
+      }
+    },
+    {
+      "id": "space",
+      "kind": "reverb",
+      "values": {
+        "mix": 0.2
+      }
+    }
+  ]
+}
