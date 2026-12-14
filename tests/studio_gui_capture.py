@@ -2,6 +2,8 @@
 import os
 from pathlib import Path
 import subprocess
+import tempfile
+import time
 import unittest
 from unittest.mock import patch
 from skellforge.studio_app import StudioApp
@@ -15,13 +17,34 @@ class GUI(unittest.TestCase):
             app.root.update()
             self.assertEqual(len(app.session.values),8)
             self.assertEqual(len(app.modules.winfo_children()),3)
+            if os.environ.get('FORGE_STUDIO_TEST'):
+                # Exercise actual desktop callbacks, not just model helpers.
+                def wait():
+                    deadline=time.monotonic()+90
+                    while app.busy and time.monotonic()<deadline:
+                        app.root.update();time.sleep(.02)
+                    self.assertFalse(app.busy)
+                app.build();wait();self.assertIsNotNone(app.session.report)
+                with tempfile.TemporaryDirectory() as tmp:
+                    with patch('skellforge.studio_app.filedialog.askdirectory',return_value=tmp):
+                        app.render();wait()
+                    self.assertEqual(len(list(Path(tmp).glob('Forge-AB-*/wet.wav'))),1)
+                    target=Path(tmp)/'project.zip'
+                    with patch('skellforge.studio_app.filedialog.asksaveasfilename',return_value=str(target)):
+                        app.export()
+                    self.assertTrue(target.is_file())
             with patch('skellforge.studio_app.messagebox.askyesno',return_value=True):
                 app.create(True)
             app.root.update()
             self.assertEqual(len(app.session.values),21)
             self.assertEqual(len(app.modules.winfo_children()),7)
             dest=Path(os.environ['FORGE_STUDIO_CAPTURE'])
-            subprocess.run(['import','-window','root',str(dest)],check=True,timeout=10)
+            try:
+                from PIL import ImageGrab
+            except ImportError:
+                subprocess.run(['import','-window','root',str(dest)],check=True,timeout=10)
+            else:
+                ImageGrab.grab().save(dest)
             print('PASS real Tk window, two prompt recipes and actual screen capture',flush=True)
         finally:
             with patch('skellforge.studio_app.messagebox.askyesno',return_value=True):app._close()

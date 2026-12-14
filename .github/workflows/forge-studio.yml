@@ -27,12 +27,14 @@ jobs:
           name: Forge-Studio-source-for-local-QA
           path: |
             skellforge/
+            !skellforge/**/__pycache__/**
             tests/test_studio_workbench.py
             tests/studio_gui_capture.py
           if-no-files-found: error
       - name: Actual desktop interaction and screenshot
         env:
           FORGE_STUDIO_CAPTURE: studio-desktop.png
+          FORGE_STUDIO_TEST: '1'
         run: |
           for py in python3 /usr/bin/python3; do
             if "$py" -c "import tkinter"; then

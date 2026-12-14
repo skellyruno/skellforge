@@ -42,14 +42,15 @@ class StudioApp:
     def _setup_styles(self):
         style = ttk.Style(self.root)
         style.theme_use("clam")
-        style.configure("Dark.TNotebook", background=BG, borderwidth=0)
+        style.configure("Dark.TNotebook", background=BG, borderwidth=0, bordercolor=LINE, lightcolor=LINE, darkcolor=LINE)
         style.configure("Dark.TNotebook.Tab", background=RAISED, foreground=MUTED,
-                        padding=(16, 10), font=("Segoe UI", 10, "bold"))
+                        padding=(16, 10), bordercolor=LINE, lightcolor=LINE, darkcolor=LINE, font=("Segoe UI", 10, "bold"))
         style.map("Dark.TNotebook.Tab", background=[("selected", PANEL)],
                   foreground=[("selected", GREEN)])
         style.configure("Forge.TCombobox", fieldbackground=RAISED, background=RAISED,
                         foreground=WHITE, arrowcolor=GREEN, bordercolor=LINE)
-        style.configure("Forge.TScrollbar", background=RAISED, troughcolor=BG, bordercolor=LINE)
+        style.configure("Forge.Vertical.TScrollbar", background=RAISED, troughcolor=BG, bordercolor=LINE, lightcolor=LINE, darkcolor=LINE, arrowcolor=MUTED)
+        style.configure("Forge.Horizontal.TScale", background=GREEN, troughcolor=RAISED, bordercolor=LINE, lightcolor=LINE, darkcolor=LINE)
 
     def label(self, parent, text, *, color=WHITE, size=10, bold=False, **kwargs):
         return tk.Label(parent, text=text, fg=color, bg=parent.cget("bg"),
@@ -84,11 +85,13 @@ class StudioApp:
         self.design=tk.Frame(self.tabs,bg=BG);self.build_tab=tk.Frame(self.tabs,bg=BG);self.audio=tk.Frame(self.tabs,bg=BG)
         for tab,title in ((self.design,"01  DESIGN"),(self.build_tab,"02  BUILD / OPTIMIZE"),(self.audio,"03  AUDITION / EXPORT")):
             self.tabs.add(tab,text=title)
-        self.summary=self.label(self.design,"Create a project from your prompt.",color=MUTED,size=11)
-        self.summary.pack(anchor="w",padx=14,pady=10)
+        design_bar=tk.Frame(self.design,bg=BG);design_bar.pack(fill="x",padx=8,pady=4)
+        self.summary=self.label(design_bar,"Create a project from your prompt.",color=MUTED,size=11)
+        self.summary.pack(side="left",padx=6,pady=8)
+        self.button(design_bar,"SAVE PROJECT",self.export,color=RAISED,fg=GREEN).pack(side="right",padx=6)
         shell=tk.Frame(self.design,bg=BG);shell.pack(fill="both",expand=True)
         self.canvas=tk.Canvas(shell,bg=BG,highlightthickness=0);self.canvas.pack(side="left",fill="both",expand=True)
-        scroll=ttk.Scrollbar(shell,orient="vertical",command=self.canvas.yview,style="Forge.TScrollbar");scroll.pack(side="right",fill="y")
+        scroll=ttk.Scrollbar(shell,orient="vertical",command=self.canvas.yview,style="Forge.Vertical.TScrollbar");scroll.pack(side="right",fill="y")
         self.canvas.configure(yscrollcommand=scroll.set)
         self.modules=tk.Frame(self.canvas,bg=BG);self.window=self.canvas.create_window(0,0,anchor="nw",window=self.modules)
         self.modules.bind("<Configure>",lambda e:self.canvas.configure(scrollregion=self.canvas.bbox("all")))
@@ -146,25 +149,30 @@ class StudioApp:
         lookup={p['id']:p for p in m['parameters']}
         for i,module in enumerate(m['editor_contract']['module_order']):
             panel=tk.Frame(self.modules,bg=PANEL,highlightthickness=1,highlightbackground=LINE)
-            panel.grid(row=i//2,column=i%2,sticky="nsew",padx=8,pady=6)
-            self.modules.columnconfigure(i%2,weight=1,uniform="module")
+            panel.grid(row=i//3,column=i%3,sticky="nsew",padx=6,pady=5)
+            self.modules.columnconfigure(i%3,weight=1,uniform="module")
             head=tk.Frame(panel,bg=RAISED);head.pack(fill="x")
-            self.label(head,f"{i+1:02d}  {module['family'].upper()}",color=GREEN,bold=True,size=11).pack(side="left",padx=10,pady=8)
+            title={"pitch":"PITCH CORRECTION","bell-eq":"PARAMETRIC EQ"}.get(module["family"],module["family"].upper())
+            self.label(head,f"{i+1:02d}  {title}",color=GREEN,bold=True,size=11).pack(side="left",padx=10,pady=8)
             self.label(head,module['source'],color=MUTED,size=9).pack(side="right",padx=10)
             for entry in module['controls']:
                 p=lookup[entry['id']]
                 line=tk.Frame(panel,bg=PANEL);line.pack(fill="x",padx=12,pady=4)
-                self.label(line,entry['label'],width=13,anchor="w").pack(side="left")
-                value=self.label(line,"",color=GREEN,width=12,anchor="e");value.pack(side="right")
+                self.label(line,entry['label'],width=11,anchor="w").pack(side="left")
+                value=self.label(line,"",color=GREEN,width=10,anchor="e");value.pack(side="right")
                 def changed(v,p=p,value=value):
                     n=float(v);self.session.set(p['id'],n)
                     lo,hi=p['minimum'],p['maximum']
                     physical=lo*(hi/lo)**n if p['logarithmic'] else lo+(hi-lo)*n
-                    value.configure(text=f"{physical*100:.1f}%" if p['unit']=="ratio" else f"{physical:.2f} {p['unit']}")
-                scale=tk.Scale(line,from_=0,to=1,resolution=-1,digits=17,orient="horizontal",showvalue=False,
-                               bg=PANEL,fg=WHITE,troughcolor=RAISED,highlightthickness=0,bd=0,
-                               activebackground=GREEN,sliderrelief="flat")
+                    if p["unit"]=="Hz" and physical>=1000:display=f"{physical/1000:.2f} kHz"
+                    elif p["unit"]=="ratio":display=f"{physical*100:.1f}%"
+                    else:display=f"{physical:.2f} {p['unit']}"
+                    value.configure(text=display)
+                scale=ttk.Scale(line,from_=0,to=1,orient="horizontal",style="Forge.Horizontal.TScale")
                 n=self.session.values[p['id']];scale.set(n);scale.configure(command=changed);scale.pack(side="left",fill="x",expand=True,padx=4);changed(n)
+                def reset(event,scale=scale,p=p,changed=changed):
+                    scale.set(p["normalized_default"]);changed(p["normalized_default"]);return "break"
+                scale.bind("<Double-Button-1>",reset)
             self.label(panel,"",size=2).pack()
     def start(self,kind,work):
         if self.busy:return
