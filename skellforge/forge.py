@@ -624,6 +624,9 @@ def parser() -> argparse.ArgumentParser:
     audit = sub.add_parser("audit", help="Read-only audit of an existing JUCE plugin")
     audit.add_argument("project", type=Path)
     audit.add_argument("--json", action="store_true", help="Print machine-readable report")
+    signal = sub.add_parser("signal-view", help="Export a read-only Signal 2 graph SVG")
+    signal.add_argument("manifest", type=Path)
+    signal.add_argument("output", type=Path)
     sub.add_parser("doctor", help="Display environment and dependency status")
     return p
 
@@ -693,6 +696,10 @@ def main(argv: list[str] | None = None) -> int:
                 for warning in report["warnings"]:
                     print(f"  CAUTION: {warning}")
                 print("  Automatic migration: disabled (protect IDs and DSP)")
+        elif args.action == "signal-view":
+            from .signal_view import export
+            export(args.manifest, args.output)
+            print(f"Signal graph: {args.output}")
         elif args.action == "doctor":
             doctor()
         return 0
