@@ -16,6 +16,7 @@ from skellforge.factory_hybrid_host import generate as serial
 from skellforge.factory_live_prompt import parse
 from skellforge.factory_simd import generate as simd
 from skellforge.factory_v2 import Node
+from skellforge.factory_opt_gate import select
 
 SPEC=parse('Build a plugin: EQ (gain 3 dB), compressor, saturation', '3a54ce13-c271-42ca-b50e-5b9a623309c3')
 def graph(channels):
@@ -30,6 +31,9 @@ class Contracts(unittest.TestCase):
         self.assertEqual(len(b),len(a)-2)
         self.assertEqual(fused(SPEC),(b,n))
         self.assertEqual(simd(*graph(2)),simd(*graph(2)))
+        row={'compiler':'g++','bits':64,'channels':2,'reference_ns':10.,'candidate_ns':12.,'exact':True}
+        self.assertEqual(select([row],[('g++',64,2)])['selected'],'reference')
+        with self.assertRaises(ValueError):select([row],[('g++',64,2),('clang++',64,2)])
         with self.assertRaises(ValueError):simd(*graph(2)[:2],{'pre-gain':float('nan'),'parallel-gain':0})
 
 def compile_lib(cc,folder,files):
@@ -108,6 +112,7 @@ class Compiled(unittest.TestCase):
                 for channels in (1,2):
                     a=compile_lib(cc,root/(cc+f'-scalar{channels}'),{'graph.cpp':simd(*graph(channels),simd=False)})
                     b=compile_lib(cc,root/(cc+f'-simd{channels}'),{'graph.cpp':simd(*graph(channels))})
+                    prior=compile_lib(cc,root/(cc+f'-prior{channels}'),{'graph.cpp':simd(*graph(channels),fast_io=False)})
                     b.forge_vector_width.restype=c.c_uint
                     for bits in (32,64):
                         for n in (1,17,256,1025):
@@ -116,8 +121,22 @@ class Compiled(unittest.TestCase):
                             if n>16:x[4:8]=[float('inf'),1e-40,-1e-40,1e30]
                             ref,_=vector_run(a,bits,channels,x);got,_=vector_run(b,bits,channels,x,True)
                             self.assertEqual(ref,got)
-                    x=[.4*math.sin(.13*i) for i in range(4096)]
-                    _,old=vector_run(a,64,channels,x,timing=True);_,new=vector_run(b,64,channels,x,timing=True)
-                    report['results'].append({'compiler':cc,'kind':'stateless-simd','channels':channels,'vector_width':b.forge_vector_width(),'reference_ns':old,'candidate_ns':new,'speedup':old/new,'exact':True})
+                            old,_=vector_run(prior,bits,channels,x,True);self.assertEqual(ref,old)
+                        # Exercise finite values that overflow a float output.
+                        if bits==32:
+                            x=[3.3e38,-3.3e38,.1,0.,float('nan')]
+                            ref,_=vector_run(a,bits,channels,x);got,_=vector_run(b,bits,channels,x,True)
+                            self.assertEqual(ref,got)
+                        x=[.4*math.sin(.13*i) for i in range(4096)]
+                        measurements={key:[] for key in ('reference','prior','fast')}
+                        for order in (('reference','prior','fast'),('fast','prior','reference'),('prior','reference','fast')):
+                            for name in order:
+                                dll={'reference':a,'prior':prior,'fast':b}[name]
+                                _,v=vector_run(dll,bits,channels,x,timing=True);measurements[name].append(v)
+                        old,prev,new=(statistics.median(measurements[name]) for name in ('reference','prior','fast'))
+                        report['results'].append({'compiler':cc,'kind':'stateless-simd','bits':bits,'channels':channels,'vector_width':b.forge_vector_width(),'reference_ns':old,'prior_simd_ns':prev,'candidate_ns':new,'speedup':old/new,'exact':True})
+        report['simd_selection']=select([r for r in report['results'] if r['kind']=='stateless-simd'],
+                                       [(cc,bits,channels) for cc in compilers for bits in (32,64) for channels in (1,2)])
+        report['fusion_selection']='candidate' if all(r['speedup']>=1.05 for r in report['results'] if r['kind']=='fused-live') else 'reference'
         Path(os.environ['FORGE_FUSION_REPORT']).write_text(json.dumps(report,indent=2,allow_nan=False)+'\n')
         for row in report['results']:print(row,flush=True)

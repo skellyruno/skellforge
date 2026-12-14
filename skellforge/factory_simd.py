@@ -8,7 +8,7 @@ import math
 from .factory_v2 import graph
 from .factory_dsp import LIMITS
 
-def generate(nodes,edges,values,*,simd=True):
+def generate(nodes,edges,values,*,simd=True,fast_io=True):
     ir=graph(nodes,edges)
     by_id={n['id']:n for n in ir['nodes']}
     if any(n['kind'] not in ('input','output','gain','mix') for n in by_id.values()):
@@ -28,6 +28,8 @@ def generate(nodes,edges,values,*,simd=True):
 #include <limits>
 #include <cstddef>
 #include <new>
+#include <cstring>
+#include <type_traits>
 #if defined(FORGE_ENABLE_SIMD) && (defined(__x86_64__) || defined(_M_X64))
 #include <emmintrin.h>
 #define FORGE_SSE2 1
@@ -91,4 +93,23 @@ template<class T> static int render(const T* const* in,T* const* out,unsigned co
 extern "C" int forge_stateless32(const float* const* i,float* const* o,unsigned c,std::size_t n)noexcept{return render(i,o,c,n);}
 extern "C" int forge_stateless64(const double* const* i,double* const* o,unsigned c,std::size_t n)noexcept{return render(i,o,c,n);}
 '''
+    if fast_io:
+        old='''            __m128d x=_mm_set_pd(static_cast<double>(in[c][f+1]),static_cast<double>(in[c][f]));
+            alignas(16) double result[2];_mm_store_pd(result,tick2(x));
+            for(unsigned j=0;j<2;++j)out[c][f+j]=std::abs(result[j])>std::numeric_limits<T>::max()?T(0):static_cast<T>(result[j]);'''
+        new='''            if constexpr(std::is_same_v<T,double>){
+                // Every graph node already guarantees finite double output.
+                _mm_storeu_pd(out[c]+f,tick2(_mm_loadu_pd(in[c]+f)));
+            }else{
+                // Load exactly two float samples; avoid alignment or
+                // aliasing assumptions and avoid overreading a short block.
+                __m128i packed{};std::memcpy(&packed,in[c]+f,2*sizeof(float));
+                auto y=tick2(_mm_cvtps_pd(_mm_castsi128_ps(packed)));
+                const auto magnitude=_mm_andnot_pd(_mm_set1_pd(-0.),y);
+                y=_mm_and_pd(y,_mm_cmple_pd(magnitude,_mm_set1_pd(std::numeric_limits<float>::max())));
+                const auto rounded=_mm_cvtpd_ps(y);
+                std::memcpy(out[c]+f,&rounded,2*sizeof(float));
+            }'''
+        if code.count(old)!=1:raise RuntimeError('Reviewed SIMD transport changed')
+        code=code.replace(old,new)
     return code

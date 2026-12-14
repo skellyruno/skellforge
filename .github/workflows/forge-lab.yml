@@ -15,6 +15,7 @@ on:
       - 'tests/test_factory_live_optimized.py'
       - 'skellforge/factory_fusion.py'
       - 'skellforge/factory_simd.py'
+      - 'skellforge/factory_opt_gate.py'
       - 'tests/test_factory_fusion.py'
       - '.github/workflows/forge-lab.yml'
 concurrency:
