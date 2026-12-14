@@ -41,7 +41,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--out',type=Path,required=True);a=p.parse_args()
     if sys.platform!='win32':raise RuntimeError('Windows build only')
     import tkinter
-    base=Path(sys.base_prefix);out=a.out.resolve();out.mkdir()
+    base=Path(sys.base_prefix);out=a.out.resolve();out.parent.mkdir(parents=True,exist_ok=True);out.mkdir()
     runtime=out/'runtime';runtime.mkdir()
     for name in ('Lib','DLLs','tcl'):
         src=base/name
@@ -64,7 +64,7 @@ def main():
     subprocess.run([str(exe),'--smoke'],check=True,timeout=260,cwd=out)
     result=json.loads((out/'smoke-result.json').read_text())
     if result!={'gui':'pass','compiled_dll':'pass','offline_ab':'pass','recall':'pass'}:raise RuntimeError('Incomplete smoke')
-    (out/'README.txt').write_text('Extract the entire folder. Open SkellForge Studio.exe. Python/Tk included. Local generated DLL compilation requires installed Visual Studio C++ build tools and CMake. This is a DEV workbench; arbitrary VST3 export and real-time device processing are not yet implemented.\n',encoding='utf-8')
+    (out/'README.txt').write_text('Extract the entire folder. Open SkellForge Studio.exe. Python/Tk included. Local generated DLL compilation requires installed Visual Studio C++ build tools and CMake. This is a DEV workbench; Custom native VST3 export needs the pinned SkellNative checkout and local complete Steinberg SDK. Live device processing is not yet implemented.\n',encoding='utf-8')
     entries={x.relative_to(out).as_posix():hashlib.sha256(x.read_bytes()).hexdigest() for x in out.rglob('*') if x.is_file() and '__pycache__' not in x.parts}
     (out/'package-sha256.json').write_text(json.dumps(entries,indent=2),encoding='utf-8')
     print('PASS actual packaged executable, Tk startup, DLL build, offline A/B and recall')

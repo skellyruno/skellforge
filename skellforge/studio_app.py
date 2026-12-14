@@ -99,7 +99,7 @@ class StudioApp:
         self.modules.bind("<Configure>",lambda e:self.canvas.configure(scrollregion=self.canvas.bbox("all")))
         self.canvas.bind("<Configure>",lambda e:self.canvas.itemconfigure(self.window,width=e.width))
         self.label(self.build_tab,"LOCAL QUALIFICATION",color=GREEN,size=13,bold=True).pack(anchor="w",padx=16,pady=(18,6))
-        self.label(self.build_tab,"Original EQ / compressor / saturation. Uses installed MSVC + CMake on Windows, or GCC/Clang on Linux. Native VST3 export remains recipe-only.",color=MUTED,size=10,wraplength=900,justify="left").pack(anchor="w",padx=16)
+        self.label(self.build_tab,"Original EQ / compressor / saturation. Uses installed MSVC + CMake on Windows, or GCC/Clang on Linux. Custom native export uses the selected pinned SkellNative and SDK checkouts.",color=MUTED,size=10,wraplength=900,justify="left").pack(anchor="w",padx=16)
         self.build_btn=self.button(self.build_tab,"BUILD + OPTIMIZE",self.build);self.build_btn.pack(anchor="w",padx=16,pady=12)
         self.log=tk.Text(self.build_tab,bg=PANEL,fg=WHITE,relief="flat",font=("Consolas",10),state="disabled",wrap="word")
         self.log.pack(fill="both",expand=True,padx=16,pady=(0,12))
@@ -109,7 +109,8 @@ class StudioApp:
         self.button(actions,"RENDER TEST TONE",lambda:self.render()).pack(side="left",padx=(0,6))
         self.button(actions,"RENDER LOCAL WAV",self.choose_wav,color=RAISED,fg=WHITE).pack(side="left",padx=6)
         self.button(actions,"EXPORT SOURCE / DEV ZIP",self.export,color=RAISED,fg=GREEN).pack(side="left",padx=6)
-        self.button(actions,"COPY VERIFIED VST3",self.export_native,color=RAISED,fg=WHITE).pack(side="left",padx=6)
+        self.button(actions,"BUILD NATIVE VST3",self.build_native,color=GREEN,fg=BG).pack(side="left",padx=6)
+        self.button(actions,"COPY VOCAL VST3",self.export_native,color=RAISED,fg=WHITE).pack(side="left",padx=6)
         playback=tk.Frame(self.audio,bg=BG);playback.pack(fill="x",padx=16,pady=(0,8))
         self.button(playback,"PLAY DRY",lambda:self.play("dry"),color=RAISED,fg=WHITE).pack(side="left",padx=(0,6))
         self.button(playback,"PLAY WET",lambda:self.play("wet"),color=RAISED,fg=GREEN).pack(side="left",padx=6)
@@ -227,6 +228,25 @@ class StudioApp:
         if dest:
             try:self.session.export(dest);self.notify("Exported source, contract and available qualified DEV evidence.")
             except (ValueError,OSError) as exc:self.notify(str(exc),True)
+    def build_native(self):
+        if self.busy or not self.session:return
+        from .studio_native import compatible,export,NATIVE_REV,SDK_REV
+        if sys.platform!="win32":self.notify("Native compilation requires Windows x64.",True);return
+        if not compatible(self.session):self.notify("Custom native DEV supports 1–6 original EQ, compressor and saturation stages.",True);return
+        native=filedialog.askdirectory(title="Select trusted SkellNative checkout "+NATIVE_REV[:8])
+        if not native:return
+        sdk=filedialog.askdirectory(title="Select complete local Steinberg SDK "+SDK_REV[:8])
+        if not sdk:return
+        dest=filedialog.asksaveasfilename(defaultextension=".zip",filetypes=[("Qualified VST3 ZIP","*.zip")])
+        if not dest:return
+        session=self.session
+        # Freeze normalized values at the user's export action.
+        from .studio_workbench import Session
+        snapshot=Session(session.prompt,session.spec["product_uuid"])
+        for id,value in session.values.items():snapshot.set(id,value)
+        self.tabs.select(self.build_tab)
+        self.write(self.log,"Building native VST3 and running independent validator / loaded-binary checks...")
+        self.start("native",lambda:export(snapshot,native,sdk,dest))
     def export_native(self):
         if not self.session or self.busy:return
         source=filedialog.askopenfilename(title="Select exact verified compact Live VST3 ZIP",filetypes=[("VST3 ZIP","*.zip")])
@@ -242,6 +262,8 @@ class StudioApp:
             self.busy=False;self.create_btn.configure(state="normal");self.build_btn.configure(state="normal")
             if kind=="build":
                 self.write(self.log,json.dumps(result,indent=2));self.notify("Qualified portable DEV library: "+result['selected'])
+            elif kind=="native":
+                self.write(self.log,json.dumps(result,indent=2));self.notify("Qualified native DEV bundle exported. Physical FL Studio not tested.")
             elif kind=="audio":
                 dest,report=result;self.latest_audio=dest;self.write(self.audio_result,str(dest)+"\n"+json.dumps(report,indent=2))
                 self.notify("Dry and wet WAV rendered locally. Open them in your audio player.")

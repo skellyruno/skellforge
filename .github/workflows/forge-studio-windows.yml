@@ -26,6 +26,8 @@ jobs:
         run: |
           python -m unittest discover -s tests -p test_factory_qualify.py -v
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_studio_native.py -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -m unittest discover -s tests -p test_studio_workbench.py -v
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Package and launch actual Studio executable
