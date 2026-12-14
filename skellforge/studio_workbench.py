@@ -51,12 +51,39 @@ class Session:
         if sha(p.read_bytes())!=self.report['candidates'][self.report['selected']]['binary_sha256']:
             raise ValueError('Qualified binary changed')
         return p
+    @classmethod
+    def open(cls,path):
+        """Reconstruct reviewed source only. Never execute a binary from ZIP."""
+        path=Path(path)
+        if path.stat().st_size>20_000_000:raise ValueError('Studio archive too large')
+        with zipfile.ZipFile(path) as z:
+            names=z.namelist()
+            if len(names)!=len(set(names)):raise ValueError('Duplicate archive entry')
+            def read(name,limit):
+                if z.getinfo(name).file_size>limit:raise ValueError('Oversize project field')
+                return z.read(name)
+            data=json.loads(read('studio-session.json',16384))
+            if set(data)!={'schema','prompt','product_uuid','fingerprint'} or data['schema']!=1:
+                raise ValueError('Unsupported Studio project')
+            session=cls(data['prompt'],data['product_uuid'])
+            if (session.spec!=json.loads(read('project.json',65536)) or
+                session.manifest['host_state_fingerprint']!=data['fingerprint']):
+                raise ValueError('Project contract changed; explicit migration required')
+            preset=read('studio.forgepreset',544)
+            if len(preset)!=len(session.preset()) or preset[:32]!=session.preset()[:32]:
+                raise ValueError('Preset contract mismatch')
+            vals=struct.unpack('<'+'d'*len(session.values),preset[32:])
+            for id,value in zip(session.values,vals):session.set(id,value)
+        return session
+
     def export(self,path):
         # Exclusive new archive, no arbitrary files, recordings or compiler logs.
         path=Path(path)
         contents={**{k:v.encode() for k,v in self.files.items()},
                   'manifest.json':encode(self.manifest),'project.json':encode(self.spec),
-                  'studio.forgepreset':self.preset()}
+                  'studio.forgepreset':self.preset(),
+                  'studio-session.json':encode({'schema':1,'prompt':self.prompt,'product_uuid':self.spec['product_uuid'],
+                                               'fingerprint':self.manifest['host_state_fingerprint']})}
         if self.report:
             binary=self.binary()
             contents['qualification.json']=encode(self.report)
@@ -133,13 +160,16 @@ print(json.dumps({'rate':rate,'frames':n,'dry':metrics(l,r),'wet':metrics(wetL,w
                   'difference_rms':math.sqrt(sum((x-y)**2 for x,y in zip(l+r,wetL+wetR))/(2*n)),
                   'source':'local WAV' if input_file else 'synthetic tone','listening_verified':False}))
 '''
-def audition(session,destination,input_file=None):
+def audition(session,destination,input_file=None,*,values=None):
     # Only a binary built by this live session and still matching its digest.
     binary=session.binary()
+    snapshot=dict(session.values) if values is None else dict(values)
+    if set(snapshot)!=set(session.values) or any(type(v) not in (int,float) or not math.isfinite(v) or not 0<=v<=1 for v in snapshot.values()):
+        raise ValueError('Invalid audition snapshot')
     dest=Path(destination).resolve();dest.mkdir()
     try:
         r=subprocess.run([sys.executable,'-I','-c',AUDITION,str(binary),str(dest),
-                          json.dumps(session.values),str(Path(input_file).resolve()) if input_file else ''],
+                          json.dumps(snapshot),str(Path(input_file).resolve()) if input_file else ''],
                           capture_output=True,text=True,timeout=45)
         if r.returncode:raise RuntimeError(r.stderr[-3000:])
         result=json.loads(r.stdout)

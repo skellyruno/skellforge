@@ -78,7 +78,8 @@ class StudioApp:
         self.prompt=self.input(bar,"Build a plugin with EQ, compressor and saturation",width=60)
         self.prompt.pack(side="left",fill="x",expand=True,padx=10,pady=10)
         self.create_btn=self.button(bar,"CREATE",self.create);self.create_btn.pack(side="left",padx=5)
-        self.button(bar,"VERIFIED VOCAL RECIPE",lambda:self.create(True),color=RAISED,fg=GREEN).pack(side="left",padx=(5,10))
+        self.button(bar,"VOCAL RECIPE",lambda:self.create(True),color=RAISED,fg=GREEN).pack(side="left",padx=5)
+        self.button(bar,"OPEN",self.open_project,color=RAISED,fg=WHITE).pack(side="left",padx=(5,10))
         self.tabs=ttk.Notebook(self.root,style="Dark.TNotebook");self.tabs.pack(fill="both",expand=True,padx=20,pady=4)
         self.design=tk.Frame(self.tabs,bg=BG);self.build_tab=tk.Frame(self.tabs,bg=BG);self.audio=tk.Frame(self.tabs,bg=BG)
         for tab,title in ((self.design,"01  DESIGN"),(self.build_tab,"02  BUILD / OPTIMIZE"),(self.audio,"03  AUDITION / EXPORT")):
@@ -126,6 +127,18 @@ class StudioApp:
             self.draw_modules();self.tabs.select(self.design)
             self.notify("Project generated. No native build has been claimed.")
         except (ValueError,TypeError,KeyError) as exc:self.notify(str(exc),True)
+    def open_project(self):
+        if self.busy:return
+        path=filedialog.askopenfilename(filetypes=[("Forge project ZIP","*.zip")])
+        if not path:return
+        try:
+            session=Session.open(path)
+            if self.session and not messagebox.askyesno("Open project","Replace this in-memory project?",parent=self.root):return
+            self.session=session
+            self.prompt.delete(0,"end");self.prompt.insert(0,session.prompt)
+            self.draw_modules();self.tabs.select(self.design)
+            self.notify("Project and preset restored. Rebuild to qualify; imported binaries are not loaded.")
+        except Exception as exc:self.notify(str(exc),True)
     def draw_modules(self):
         for child in self.modules.winfo_children():child.destroy()
         m=self.session.manifest
@@ -148,10 +161,10 @@ class StudioApp:
                     lo,hi=p['minimum'],p['maximum']
                     physical=lo*(hi/lo)**n if p['logarithmic'] else lo+(hi-lo)*n
                     value.configure(text=f"{physical*100:.1f}%" if p['unit']=="ratio" else f"{physical:.2f} {p['unit']}")
-                scale=tk.Scale(line,from_=0,to=1,resolution=.001,orient="horizontal",showvalue=False,
+                scale=tk.Scale(line,from_=0,to=1,resolution=-1,digits=17,orient="horizontal",showvalue=False,
                                bg=PANEL,fg=WHITE,troughcolor=RAISED,highlightthickness=0,bd=0,
-                               activebackground=GREEN,sliderrelief="flat",command=changed)
-                n=self.session.values[p['id']];scale.set(n);scale.pack(side="left",fill="x",expand=True,padx=4);changed(n)
+                               activebackground=GREEN,sliderrelief="flat")
+                n=self.session.values[p['id']];scale.set(n);scale.configure(command=changed);scale.pack(side="left",fill="x",expand=True,padx=4);changed(n)
             self.label(panel,"",size=2).pack()
     def start(self,kind,work):
         if self.busy:return
@@ -179,7 +192,8 @@ class StudioApp:
         if not folder:return
         import uuid
         dest=Path(folder)/("Forge-AB-"+uuid.uuid4().hex[:8]);session=self.session
-        self.start("audio",lambda:(dest,audition(session,dest,input_file)))
+        snapshot=dict(session.values)
+        self.start("audio",lambda:(dest,audition(session,dest,input_file,values=snapshot)))
     def export(self):
         if not self.session or self.busy:return
         dest=filedialog.asksaveasfilename(defaultextension=".zip",filetypes=[("Forge source ZIP","*.zip")])
@@ -208,6 +222,7 @@ class StudioApp:
         self.root.after(100,self._poll)
     def _close(self):
         if self.busy:self.notify("Finish the local operation before closing.",True);return
+        if self.session and not messagebox.askyesno("Close Studio","Close this in-memory project? Export it first to retain changes.",parent=self.root):return
         self.work.cleanup();self.root.destroy()
     def run(self):self.root.mainloop()
 

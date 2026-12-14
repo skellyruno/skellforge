@@ -20,6 +20,8 @@ class Contracts(unittest.TestCase):
             with zipfile.ZipFile(dest) as z:
                 self.assertIsNone(z.testzip());self.assertEqual(z.read('studio.forgepreset'),s.preset())
                 self.assertEqual(json.loads(z.read('project.json'))['product_uuid'],VOCAL_PRODUCT)
+            restored=Session.open(dest)
+            self.assertEqual(restored.spec,s.spec);self.assertEqual(restored.preset(),s.preset());self.assertIsNone(restored.report)
             with self.assertRaises(FileExistsError):s.export(dest)
             with self.assertRaises(ValueError):s.export_native(dest,Path(tmp)/'fake.zip')
 
@@ -33,6 +35,9 @@ class Compiled(unittest.TestCase):
             for name in ('dry','wet'):
                 with wave.open(str(root/'ab'/f'{name}.wav'),'rb') as w:self.assertEqual(w.getnframes(),96000)
             self.assertFalse(r['listening_verified'])
+            changed=dict(s.values);changed[next(iter(changed))]=.95
+            r2=audition(s,root/'ab2',root/'ab'/'dry.wav',values=changed)
+            self.assertEqual(r2['source'],'local WAV');self.assertNotEqual((root/'ab'/'wet.wav').read_bytes(),(root/'ab2'/'wet.wav').read_bytes())
             s.export(root/'dev.zip')
             with zipfile.ZipFile(root/'dev.zip') as z:
                 self.assertIn('qualified/graph.so',z.namelist());self.assertNotIn('wet.wav',z.namelist())

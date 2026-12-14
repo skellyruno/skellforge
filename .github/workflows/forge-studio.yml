@@ -20,10 +20,27 @@ jobs:
         env:
           FORGE_STUDIO_TEST: '1'
         run: /usr/bin/python3 -m unittest discover -s tests -p test_studio_workbench.py -v
+      - name: Preserve exact source for disconnected desktop QA
+        if: success() || failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: Forge-Studio-source-for-local-QA
+          path: |
+            skellforge/
+            tests/test_studio_workbench.py
+            tests/studio_gui_capture.py
+          if-no-files-found: error
       - name: Actual desktop interaction and screenshot
         env:
           FORGE_STUDIO_CAPTURE: studio-desktop.png
-        run: xvfb-run -a -s "-screen 0 1280x900x24" /usr/bin/python3 -m unittest discover -s tests -p studio_gui_capture.py -v
+        run: |
+          for py in python3 /usr/bin/python3; do
+            if "$py" -c "import tkinter"; then
+              exec xvfb-run -a -s "-screen 0 1280x900x24" "$py" -m unittest discover -s tests -p studio_gui_capture.py -v
+            fi
+          done
+          echo "No installed Tk runtime; desktop qualification requires disconnected local QA."
+          exit 1
       - uses: actions/upload-artifact@v7
         with:
           name: Forge-Studio-actual-desktop

@@ -23,4 +23,5 @@ class GUI(unittest.TestCase):
             dest=Path(os.environ['FORGE_STUDIO_CAPTURE'])
             subprocess.run(['import','-window','root',str(dest)],check=True,timeout=10)
             print('PASS real Tk window, two prompt recipes and actual screen capture',flush=True)
-        finally:app._close()
+        finally:
+            with patch('skellforge.studio_app.messagebox.askyesno',return_value=True):app._close()
