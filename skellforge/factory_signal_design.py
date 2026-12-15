@@ -71,6 +71,35 @@ def design(prompt):
         elif m:=re.fullmatch(r'(?:soft clip|softclip|saturate) with drive '+NUM+r'(?:x)?',part):
             gain=param('Drive',float(m[1]),1.,8.,'x')
             current=f'(tanh({current}*{gain})/tanh({gain}))';stages.append('normalized soft clip')
+        elif m:=re.fullmatch(r'feedback echo after '+NUM+r' ms with '+NUM+r'% feedback and '+NUM+r'% wet',part):
+            delay=param('Delay',float(m[1]),1.,250.,'ms',.001)
+            feedback=param('Feedback',float(m[2]),0.,90.,'%',.01)
+            wet=param('Wet mix',float(m[3]),0.,100.,'%',.01)
+            if len(states)>=4:raise ValueError('Feedback echo needs a state register')
+            j=len(states);x=local(current)
+            # Previous-frame feedback state adds one sample to the loop.
+            # Compensate that sample so the total delay equals the request.
+            echo=local(f'delay_cubic(s{j},max(2*dt,{delay}-dt))')
+            states.append(f'{x}+{feedback}*{echo}')
+            current=f'({x}*(1-{wet})+{echo}*{wet})'
+            stages.append('cubic feedback echo')
+        elif m:=re.fullmatch(r'chorus at '+NUM+r' hz with depth '+NUM+r' ms and '+NUM+r'% wet',part):
+            rate=param('Rate',float(m[1]),.1,5.,'Hz')
+            depth=param('Depth',float(m[2]),0.,8.,'ms',.001)
+            wet=param('Wet mix',float(m[3]),0.,100.,'%',.01)
+            if len(states)>2:raise ValueError('Modulated delay needs two state registers')
+            i,j=len(states),len(states)+1
+            # Sine/cosine rotation with a cheap unit-circle correction. Store
+            # cosine minus one so the zero-initialized state starts at phase 0.
+            angle=local(f'6.283185307179586*{rate}*dt')
+            a=local(f'sin({angle})');b=local(f'sin(1.5707963267948966+{angle})')
+            u=local(f's{i}*{b}+(1+s{j})*{a}')
+            v=local(f'(1+s{j})*{b}-s{i}*{a}')
+            scale=local(f'1.5-.5*({u}*{u}+{v}*{v})')
+            states.extend((f'{u}*{scale}',f'{v}*{scale}-1'))
+            x=local(current);lag=local(f'.015+{depth}*s{i}')
+            current=f'({x}*(1-{wet})+delay_cubic({x},{lag})*{wet})'
+            stages.append('cubic modulated delay')
         elif m:=re.fullmatch(r'cubic delay by '+NUM+r' ms',part):
             delay=param('Delay',float(m[1]),1.,250.,'ms',.001)
             current=f'delay_cubic({current},{delay})';stages.append('cubic fractional delay')
@@ -96,7 +125,7 @@ def design(prompt):
             mix=param('Dry mix',float(m[1]),0.,100.,'%',.01)
             current=f'({current}*(1-{mix})+x*{mix})';stages.append('parallel dry mix')
         else:
-            raise ValueError('Unsupported design clause: '+part[:100]+'. Try smooth over 12 ms, highpass at 10 ms, soft clip with drive 3, gain 0.8x, level control above 0.4 with response 15 ms, delay by 80 ms, echo after 100 ms at 30% wet, or blend 25% dry.')
+            raise ValueError('Unsupported design clause: '+part[:100]+'. Try smooth over 12 ms, highpass at 10 ms, soft clip with drive 3, gain 0.8x, level control above 0.4 with response 15 ms, delay by 80 ms, feedback echo after 100 ms with 40% feedback and 30% wet, chorus at 0.8 Hz with depth 3 ms and 25% wet, or blend 25% dry.')
     # Persist presentation hints in comments, not executable bytecode or the
     # VST3 identity. The native editor still uses stable P0…P3 labels.
     labels=tuple(controls)
