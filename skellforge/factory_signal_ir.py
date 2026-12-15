@@ -1,0 +1,224 @@
+"""Bounded original signal-program compiler; no eval, external code or toolchain.
+
+The research IR is register based, with explicit previous-frame state reads
+and simultaneous state updates. The native interpreter is built once.
+"""
+from __future__ import annotations
+import ast
+import math
+import re
+import struct
+import zlib
+
+OPS=('const','input','param','state','add','sub','mul','div','neg','abs','min','max','tanh','sqrt')
+LIMIT=96
+RECORD=struct.Struct('<BBBBd')
+HEADER=struct.Struct('<8sBB4B2x')
+NO=255
+def clean(v):
+    return max(-32.,min(32.,v)) if math.isfinite(v) and abs(v)>=1e-30 else 0.
+def evaluate(op,a,b=0.):
+    if op=='add':v=a+b
+    elif op=='sub':v=a-b
+    elif op=='mul':v=a*b
+    elif op=='div':v=a/b if abs(b)>=1e-12 else 0.
+    elif op=='neg':v=-a
+    elif op=='abs':v=abs(a)
+    elif op=='min':v=min(a,b)
+    elif op=='max':v=max(a,b)
+    elif op=='tanh':v=math.tanh(a)
+    elif op=='sqrt':v=math.sqrt(max(0.,a))
+    else:raise ValueError('Unknown operation')
+    return clean(v)
+class Compiler:
+    def __init__(self,optimize):
+        self.optimize=optimize;self.code=[];self.seen={}
+    def add(self,op,a=0,b=0,slot=0,imm=0.):
+        if self.optimize and op in ('add','sub','mul','div','neg','abs','min','max'):
+            x=self.code[a]
+            y=self.code[b] if op not in ('neg','abs') else (0,0,0,0,0.)
+            if x[0]==y[0]==0:
+                return self.add('const',imm=evaluate(op,x[4],y[4]))
+        rec=(OPS.index(op),a,b,slot,imm)
+        key=RECORD.pack(*rec)
+        if self.optimize and key in self.seen:return self.seen[key]
+        if len(self.code)>=LIMIT:raise ValueError('Signal program exceeds register budget')
+        i=len(self.code);self.code.append(rec);self.seen[key]=i;return i
+    def expression(self,node,depth=0):
+        if depth>24:raise ValueError('Signal expression too deep')
+        child=lambda n:self.expression(n,depth+1)
+        if isinstance(node,ast.Constant) and type(node.value) in (int,float):
+            v=node.value
+            if not -32<=v<=32 or not math.isfinite(v):raise ValueError('Invalid constant')
+            return self.add('const',imm=clean(float(v)))
+        if isinstance(node,ast.Name):
+            if node.id=='x':return self.add('input')
+            if re.fullmatch('[ps][0-3]',node.id):
+                return self.add('param' if node.id[0]=='p' else 'state',slot=int(node.id[1]))
+        if isinstance(node,ast.BinOp):
+            op={ast.Add:'add',ast.Sub:'sub',ast.Mult:'mul',ast.Div:'div'}.get(type(node.op))
+            if op:return self.add(op,child(node.left),child(node.right))
+        if isinstance(node,ast.UnaryOp) and isinstance(node.op,ast.USub):return self.add('neg',child(node.operand))
+        if isinstance(node,ast.Call) and isinstance(node.func,ast.Name) and not node.keywords:
+            name=node.func.id
+            if name in ('abs','tanh','sqrt') and len(node.args)==1:return self.add(name,child(node.args[0]))
+            if name in ('min','max') and len(node.args)==2:return self.add(name,child(node.args[0]),child(node.args[1]))
+        raise ValueError('Unsupported signal expression: '+type(node).__name__)
+
+def compile_signal(text,*,optimize=True):
+    if not isinstance(text,str) or len(text)>8192:raise ValueError('Invalid program length')
+    try:tree=ast.parse(text,mode='exec')
+    except (SyntaxError,RecursionError) as exc:raise ValueError('Invalid signal program') from exc
+    if not 1<=len(tree.body)<=5:raise ValueError('Expected out and optional s0..s3 assignments')
+    c=Compiler(optimize);outputs={}
+    for stmt in tree.body:
+        if not isinstance(stmt,ast.Assign) or len(stmt.targets)!=1 or not isinstance(stmt.targets[0],ast.Name):
+            raise ValueError('Expected a single assignment')
+        name=stmt.targets[0].id
+        if name not in ('out','s0','s1','s2','s3') or name in outputs:raise ValueError('Invalid or repeated output')
+        outputs[name]=c.expression(stmt.value)
+    if 'out' not in outputs:raise ValueError('Missing output')
+    # Remove dead instructions after exact common-subexpression/constant fold.
+    if optimize:
+        reachable=set()
+        def visit(i):
+            if i in reachable:return
+            reachable.add(i);op,a,b,_,_=c.code[i]
+            if op>=4:visit(a)
+            if OPS[op] in ('add','sub','mul','div','min','max'):visit(b)
+        for i in outputs.values():visit(i)
+        remap={old:new for new,old in enumerate(sorted(reachable))}
+        code=[]
+        for i in sorted(reachable):
+            op,a,b,slot,imm=c.code[i]
+            code.append((op,remap[a] if op>=4 else 0,remap[b] if OPS[op] in ('add','sub','mul','div','min','max') else 0,slot,imm))
+        outputs={k:remap[v] for k,v in outputs.items()}
+    else:code=c.code
+    data=HEADER.pack(b'SKSIG001',len(code),outputs['out'],*(outputs.get('s'+str(i),NO) for i in range(4)))+b''.join(RECORD.pack(*r) for r in code)
+    return data+struct.pack('<I',zlib.crc32(data)&0xffffffff)
+
+def reference(program,samples,params=(0.,0.,0.,0.)):
+    """Independent scalar interpreter for regression, not the production runtime."""
+    _,n,out,*updates=HEADER.unpack_from(program)
+    records=[RECORD.unpack_from(program,HEADER.size+i*RECORD.size) for i in range(n)]
+    state=[0.]*4;result=[]
+    for x in samples:
+        values=[]
+        for op,a,b,slot,imm in records:
+            if op==0:v=imm
+            elif op==1:v=clean(x)
+            elif op==2:v=params[slot]
+            elif op==3:v=state[slot]
+            else:v=evaluate(OPS[op],values[a],values[b] if b<len(values) else 0.)
+            values.append(v)
+        result.append(values[out]);state=[state[i] if k==NO else values[k] for i,k in enumerate(updates)]
+    return result
+
+def softclip_candidates():
+    """Generate distinct rational transfer functions, not fixed engine presets."""
+    for a in (.25,.5,1.,1.5,2.,3.):
+        for b in (.25,.5,1.,1.5,2.,3.):
+            for c in (0.,.25,.5,1.):
+                yield f'out = x * (1 + {a} * x * x) / (1 + {b} * x * x + {c} * x * x * x * x)'
+
+def search_transfer(native_eval,train,holdout):
+    # The callback must execute the compiled IR in the native runtime.
+    # Holdout is never used to select a winner.
+    train=tuple(train);holdout=tuple(holdout)
+    if not 8<=len(train)<=4096 or not 8<=len(holdout)<=4096:raise ValueError('Invalid fixture sizes')
+    if any(not math.isfinite(x) or not math.isfinite(y) or abs(x)>32 or abs(y)>32 for x,y in train+holdout):
+        raise ValueError('Invalid transfer fixture')
+    def error(program,data):
+        actual=native_eval(program,[x for x,y in data])
+        if len(actual)!=len(data) or not all(math.isfinite(v) for v in actual):raise ValueError('Invalid native result')
+        return math.sqrt(sum((v-y)**2 for v,(_,y) in zip(actual,data))/len(data))
+    baseline=compile_signal('out = x')
+    best=None;count=0
+    for text in softclip_candidates():
+        program=compile_signal(text)
+        score=error(program,train);count+=1
+        row=(score,program[8],text,program)
+        if best is None or row[:3]<best[:3]:best=row
+    score,ops,text,program=best
+    old=error(baseline,holdout);new=error(program,holdout)
+    return {'source':text,'registers':ops,'candidate_count':count,'train_rms':score,
+            'holdout_baseline_rms':old,'holdout_candidate_rms':new,
+            'selected':new<old*.95,'release_qualified':False}
+
+RUNTIME=r'''
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstddef>
+#include <cstring>
+#include <limits>
+#include <new>
+namespace {
+constexpr unsigned limit=96,no=255;
+struct Op{unsigned op,a,b,slot;double imm;};
+struct Program{
+    std::array<Op,limit> code{};unsigned n=0,out=0;
+    std::array<unsigned,4> updates{};
+    std::array<double,4> params{};
+    std::array<std::array<double,4>,2> states{};
+};
+double clean(double x)noexcept{return std::isfinite(x)&&std::abs(x)>=1e-30?std::clamp(x,-32.,32.):0.;}
+std::uint32_t crc(const unsigned char* p,std::size_t n)noexcept{
+    std::uint32_t c=0xffffffffu;for(std::size_t i=0;i<n;++i){c^=p[i];for(unsigned k=0;k<8;++k)c=(c>>1)^(0xedb88320u&(0u-(c&1u)));}return c^0xffffffffu;
+}
+std::uint32_t u32(const unsigned char* p)noexcept{return std::uint32_t(p[0])|(std::uint32_t(p[1])<<8)|(std::uint32_t(p[2])<<16)|(std::uint32_t(p[3])<<24);}
+double f64(const unsigned char* p)noexcept{std::uint64_t b=0;for(unsigned i=0;i<8;++i)b|=std::uint64_t(p[i])<<(8*i);double x;std::memcpy(&x,&b,8);return x;}
+bool binary(unsigned op)noexcept{return (op>=4&&op<=7)||op==10||op==11;}
+bool decode(Program& p,const unsigned char* data,std::size_t bytes)noexcept{
+    if(!data||bytes<32||bytes>16+12*limit+4||std::memcmp(data,"SKSIG001",8)!=0||crc(data,bytes-4)!=u32(data+bytes-4))return false;
+    p.n=data[8];p.out=data[9];if(!p.n||p.n>limit||p.out>=p.n||bytes!=16+12*p.n+4||data[14]||data[15])return false;
+    for(unsigned i=0;i<4;++i){p.updates[i]=data[10+i];if(p.updates[i]!=no&&p.updates[i]>=p.n)return false;}
+    for(unsigned i=0;i<p.n;++i){
+        const auto* q=data+16+12*i;Op v{q[0],q[1],q[2],q[3],f64(q+4)};
+        if(v.op>13||!std::isfinite(v.imm))return false;
+        if(v.op==0){if(v.a||v.b||v.slot||v.imm!=clean(v.imm))return false;}
+        else if(v.op<=3){if(v.a||v.b||v.imm!=0.||v.slot>3||(v.op==1&&v.slot))return false;}
+        else if(v.a>=i||v.slot||v.imm!=0.||(binary(v.op)?v.b>=i:v.b!=0))return false;
+        p.code[i]=v;
+    }
+    return true;
+}
+double tick(Program& p,double x,unsigned channel)noexcept{
+    std::array<double,limit> v{};
+    auto& state=p.states[channel];
+    for(unsigned i=0;i<p.n;++i){
+        const auto& r=p.code[i];double z=0.;
+        switch(r.op){
+        case 0:z=r.imm;break;case 1:z=x;break;case 2:z=p.params[r.slot];break;case 3:z=state[r.slot];break;
+        case 4:z=v[r.a]+v[r.b];break;case 5:z=v[r.a]-v[r.b];break;
+        case 6:z=v[r.a]*v[r.b];break;case 7:z=std::abs(v[r.b])>=1e-12?v[r.a]/v[r.b]:0.;break;
+        case 8:z=-v[r.a];break;case 9:z=std::abs(v[r.a]);break;
+        case 10:z=std::min(v[r.a],v[r.b]);break;case 11:z=std::max(v[r.a],v[r.b]);break;
+        case 12:z=std::tanh(v[r.a]);break;case 13:z=std::sqrt(std::max(0.,v[r.a]));break;
+        }
+        v[i]=clean(z);
+    }
+    for(unsigned i=0;i<4;++i)if(p.updates[i]!=no)state[i]=v[p.updates[i]];
+    return v[p.out];
+}
+template<class T> int process(void* handle,const T*const* in,T*const* out,std::size_t frames)noexcept{
+    if(!handle||frames>1048576)return 0;
+    if(!frames)return 1;
+    if(!in||!out||!in[0]||!in[1]||!out[0]||!out[1]||out[0]==out[1]||out[0]==in[1]||out[1]==in[0])return 0;
+    auto& p=*static_cast<Program*>(handle);
+    for(std::size_t i=0;i<frames;++i){const auto l=in[0][i],r=in[1][i];out[0][i]=static_cast<T>(tick(p,l,0));out[1][i]=static_cast<T>(tick(p,r,1));}
+    return 1;
+}
+}
+extern "C" void* forge_signal_create(const unsigned char* data,std::size_t bytes)noexcept{
+    Program p;if(!decode(p,data,bytes))return nullptr;return new(std::nothrow)Program(p);
+}
+extern "C" void forge_signal_destroy(void* p)noexcept{delete static_cast<Program*>(p);}
+extern "C" int forge_signal_set(void* h,unsigned slot,double value)noexcept{
+    if(!h||slot>=4||!std::isfinite(value)||value<0.||value>1.)return 0;
+    static_cast<Program*>(h)->params[slot]=value;return 1;
+}
+extern "C" int forge_signal_process64(void* h,const double*const* i,double*const* o,std::size_t n)noexcept{return process(h,i,o,n);}
+extern "C" int forge_signal_process32(void* h,const float*const* i,float*const* o,std::size_t n)noexcept{return process(h,i,o,n);}
+'''
