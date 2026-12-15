@@ -66,6 +66,26 @@ CATALOG={
 ''',
     },
 }
+# Display-only mappings, normalized DSP/automation and state remain unchanged.
+DISPLAY={
+    'ember':[('x',1.,5.),('ms',.08,.88),('%',0.,100.),('x',.5,1.5)],
+    'strike':[('%',-100.,100.),('ms',1.,10.),('ms',20.,200.),('%',0.,100.)],
+    'ghost':[('ms',15.,200.),('%',0.,100.),('ms',.1,1.1),('x',.5,1.5)],
+}
+# Authored starting points, not listening-approved or automatically mastered.
+BANK={
+    'ember':{'Subtle Warmth':(.18,.2,.3,.5),'Vocal Edge':(.48,.1,.45,.42),'Bass Color':(.6,.48,.55,.38)},
+    'strike':{'Drum Attack':(.9,.1,.45,.85),'Soft Transients':(.15,.2,.35,.7),'Gentle Punch':(.65,.35,.25,.45)},
+    'ghost':{'Vocal Slap':(.33,.22,.35,.5),'Short Room':(.08,.18,.6,.5),'Dark Echo':(.82,.35,.8,.45)},
+}
+def preset_bank(key):
+    d=CATALOG[key]
+    return {'Default':tuple(d['defaults']),**BANK[key]}
+
+def physical(key,slot,value):
+    unit,lo,hi=DISPLAY[key][slot]
+    return lo+(hi-lo)*value
+
 CPP_HEAD=r'''
 #include <array>
 #include <algorithm>
@@ -123,8 +143,8 @@ def export(key,dest):
     controls=['#pragma once','#include <cstdint>','#include <cstddef>','namespace forge_generated {',
        'struct Control{std::uint32_t id;const char* key;const char* title;const char* unit;double low,high,initial,normalizedDefault;bool logarithmic;};','inline constexpr Control controls[]={']
     for i,p in enumerate(m['parameters']):
-        v=p['default'];label=d['labels'][i]
-        controls.append(f'{{{p["id"]}u,"{p["key"]}","{label}","ratio",0.,1.,{v:.17g},{v:.17g},false}},')
+        v=p['default'];label=d['labels'][i];unit,lo,hi=DISPLAY[key][i]
+        controls.append(f'{{{p["id"]}u,"{p["key"]}","{label}","{unit}",{lo:.17g},{hi:.17g},{physical(key,i,v):.17g},{v:.17g},false}},')
     controls+=['};','inline constexpr std::size_t controlCount=4;','}']
     (ref/'GeneratedControls.h').write_text('\n'.join(controls),encoding='utf-8')
     ids=(m['processor_fuid'],m['controller_fuid']);fp=bytes.fromhex(m['host_state_fingerprint'])
@@ -136,11 +156,26 @@ def export(key,dest):
     presets=ref/'presets';presets.mkdir()
     for name,values in (('factory-default',d['defaults']),('dry-vocal',[.2]*4),('wide-vocal',[.8]*4)):
         (presets/(name+'.forgepreset')).write_bytes(fp+struct.pack('<4d',*values))
+    bank=dest/'presets';bank.mkdir()
+    bank_manifest=[]
+    for name,values in preset_bank(key).items():
+        selected=session(key)
+        for pid,v in zip(selected.values,values):selected.set(pid,v)
+        slug=name.lower().replace(' ','-')
+        (bank/(slug+'.forgepreset')).write_bytes(selected.preset())
+        selected.export(bank/(slug+'.zip'))
+        if SignalSession.open(bank/(slug+'.zip')).preset()!=selected.preset():raise ValueError('Preset reopen failed')
+        if name!='Default':
+            (presets/('catalog-'+slug+'.forgepreset')).write_bytes(selected.preset())
+        bank_manifest.append({'name':name,'file':slug+'.zip','normalized':list(values),
+                              'display':[{'label':d['labels'][i],'value':physical(key,i,v),'unit':DISPLAY[key][i][0]}
+                                         for i,v in enumerate(values)]})
+    (bank/'presets.json').write_text(json.dumps(bank_manifest,indent=2)+'\n',encoding='utf-8')
     s.export(dest/'project.zip');s.export_instant(dest/'instant.skellgraph')
     if SignalSession.open(dest/'project.zip').capsule()!=s.capsule():raise ValueError('Reopen failed')
     report={'schema':1,'name':d['name'],'registered_name':generic+' Signal DEV','description':d['description'],
             'uuid':d['uuid'],'controls':[{'id':p['id'],'slot':i,'label':d['labels'][i],'range':d['ranges'][i],
-                'default':p['default']} for i,p in enumerate(m['parameters'])],
+                'default':p['default'],'display_unit':DISPLAY[key][i][0],'display_min':DISPLAY[key][i][1],'display_max':DISPLAY[key][i][2]} for i,p in enumerate(m['parameters'])],
             'program_sha256':m['program_sha256'],'capsule_sha256':hashlib.sha256(s.capsule()).hexdigest(),
             'release_qualified':False,'physical_fl_studio':'NOT_RUN'}
     (dest/'product.json').write_text(json.dumps(report,indent=2,ensure_ascii=False)+'\n',encoding='utf-8')
