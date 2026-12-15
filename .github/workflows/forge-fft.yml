@@ -5,6 +5,8 @@ on:
       - 'skellforge/factory_spectral_program.py'
       - 'skellforge/factory_unified_dsp.py'
       - 'skellforge/factory_transfer_intelligence.py'
+      - 'skellforge/factory_engineering.py'
+      - 'tests/test_engineering.py'
       - 'skellforge/factory_unified_product.py'
       - 'tests/test_unified_product.py'
       - 'tests/test_unified_dsp.py'
@@ -50,3 +52,8 @@ jobs:
 
       - name: Verify recursive search-policy rejection and provenance
         run: python -m unittest discover -s tests -p test_recursive_intelligence.py -v
+
+      - name: Qualify autonomous native research campaign and pitch analysis
+        env:
+          FORGE_ENGINEERING_TEST: '1'
+        run: python -m unittest discover -s tests -p test_engineering.py -v

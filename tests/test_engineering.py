@@ -1,0 +1,112 @@
+import ctypes as c
+import math
+import os
+from pathlib import Path
+import random
+import subprocess
+import sys
+import tempfile
+import unittest
+from skellforge.factory_engineering import analyze_pitch,fit_preferences,campaign,Knowledge,interface_contract
+from skellforge.factory_unified_dsp import emit
+from skellforge.factory_signal_ir import compile_signal
+import struct,zlib
+
+class Contracts(unittest.TestCase):
+    def test_pitch_and_preferences(self):
+        for rate in (44100,48000,96000):
+            for hz in (110.,220.,440.):
+                x=[.4*math.sin(2*math.pi*hz*i/rate)+.1*math.sin(4*math.pi*hz*i/rate) for i in range(8192)]
+                r=analyze_pitch(rate,x);self.assertLess(abs(r['hz']-hz)/hz,.01);self.assertGreater(r['confidence'],.9)
+                self.assertGreater(r['harmonics'][0],r['harmonics'][1])
+        self.assertIsNone(analyze_pitch(48000,[0.]*2048)['hz'])
+        rng=random.Random(7);self.assertIsNone(analyze_pitch(48000,[rng.uniform(-1,1) for _ in range(4096)])['hz'])
+        # Synthetic labels verify mechanics, not human listening.
+        def pairs(prefix):
+            return [(prefix+str(i),(.1,.9,.9,.9),(.8,.1,.1,.1),'a') for i in range(4)]
+        q=fit_preferences(pairs('train'),pairs('held'))
+        self.assertTrue(q['promoted']);self.assertEqual(q['challenger_accuracy'],1.)
+        with self.assertRaises(ValueError):fit_preferences(pairs('train'),pairs('train'))
+        with tempfile.TemporaryDirectory() as root:
+            k=Knowledge(root);a=k.append(q);b=k.append({'release_qualified':False,'result':'child'},(a,))
+            self.assertEqual(len(Knowledge(root).read()),2)
+            self.assertIn(a,k.read()[b]['parents'])
+            with self.assertRaises(ValueError):k.append(q,('0'*64,))
+            (Path(root)/(a+'.json')).write_text('{}')
+            with self.assertRaises(ValueError):k.read()
+
+@unittest.skipUnless(os.environ.get('FORGE_ENGINEERING_TEST'),'Native campaign qualification')
+class Native(unittest.TestCase):
+    def test_native(self):
+        if not os.environ.get('FORGE_ENGINEERING_WORKER'):
+            with tempfile.TemporaryDirectory() as tmp:
+                subprocess.run([sys.executable,'-m','unittest','discover','-s','tests','-p','test_engineering.py','-v'],
+                               env=dict(os.environ,FORGE_ENGINEERING_WORKER=tmp),check=True,timeout=180)
+            return
+        root=Path(os.environ['FORGE_ENGINEERING_WORKER']);emit(root/'src')
+        # Measure prepared native processing, outside the audio callback.
+        cpp=root/'src/unified.cpp'
+        with cpp.open('a',encoding='utf-8') as f:
+            f.write(r'''
+#include <chrono>
+extern "C" double forge_measure(void* h,unsigned blocks) noexcept {
+    if(!h||!blocks||blocks>1024)return -1.;
+    std::array<double,256> a{},b{},u{},v{};
+    for(unsigned i=0;i<256;++i)a[i]=.4*std::sin(.13*i);
+    const double* in[2]={a.data(),b.data()};double* out[2]={u.data(),v.data()};
+    for(unsigned i=0;i<8;++i)if(!forge_graph_process64(h,in,out,256))return -1.;
+    auto start=std::chrono::steady_clock::now();
+    for(unsigned i=0;i<blocks;++i)if(!forge_graph_process64(h,in,out,256))return -1.;
+    return std::chrono::duration<double,std::nano>(std::chrono::steady_clock::now()-start).count()/(256.*blocks);
+}
+''')
+        with (root/'src/unified.def').open('a') as f:f.write('    forge_measure\n')
+        subprocess.run(['cmake','-S',str(root/'src'),'-B',str(root/'build')]+
+                       (['-A','x64'] if os.name=='nt' else ['-DCMAKE_BUILD_TYPE=Release']),check=True)
+        subprocess.run(['cmake','--build',str(root/'build'),'--config','Release'],check=True)
+        d=c.CDLL(str(next((root/'build').rglob('forge-unified.dll' if os.name=='nt' else 'libforge-unified.so'))))
+        d.forge_graph_create.argtypes=[c.c_double,c.c_uint,c.c_void_p,c.c_size_t];d.forge_graph_create.restype=c.c_void_p
+        d.forge_graph_destroy.argtypes=[c.c_void_p];d.forge_graph_destroy.restype=None
+        d.forge_measure.argtypes=[c.c_void_p,c.c_uint];d.forge_measure.restype=c.c_double
+        P=c.POINTER(c.c_double);fn=d.forge_graph_process64
+        fn.argtypes=[c.c_void_p,c.POINTER(P),c.POINTER(P),c.c_size_t];fn.restype=c.c_int
+        def render(blob,rate,x,block):
+            h=d.forge_graph_create(rate,block,blob,len(blob));self.assertTrue(h);out=[]
+            try:
+                for i in range(0,len(x),block):
+                    n=min(block,len(x)-i);A=c.c_double*n;a,b,u,v=A(*x[i:i+n]),A(),A(),A()
+                    self.assertEqual(fn(h,(P*2)(a,b),(P*2)(u,v),n),1)
+                    self.assertTrue(all(t==0 for t in v));out.extend(u)
+            finally:d.forge_graph_destroy(h)
+            return out
+        def measure(blob,rate):
+            h=d.forge_graph_create(rate,256,blob,len(blob));self.assertTrue(h)
+            try:return min(d.forge_measure(h,64) for _ in range(3))
+            finally:d.forge_graph_destroy(h)
+        def fixture(rate,hz,phase):
+            x=[.6*math.sin(2*math.pi*hz*i/rate+phase) for i in range(6000)]
+            y=[.5*v+.5*v*v*v for v in x]
+            return rate,x,y
+        p,q=campaign(render,measure,'harmonics',[fixture(48000,193.,.1)],
+                     [fixture(44100,233.,.7),fixture(96000,311.,1.2)])
+        self.assertTrue(q['promoted']);self.assertLess(max(q['accepted_holdout']),1e-10)
+        self.assertTrue(q['adversarial_pass']);self.assertGreater(q['candidate_count'],10)
+        self.assertEqual(q['accepted']['hypothesis']['origin'],'harmonic-polynomial')
+        self.assertEqual(q['accepted']['hypothesis']['defaults'][0],.5)
+        ui=interface_contract(p);self.assertEqual(len(ui['panels'][0]['controls']),5)
+        self.assertEqual(sum(x['active'] for x in ui['panels'][0]['controls']),2)
+        # Verify existing compiler optimization on actual discovered source.
+        source=q['accepted']['hypothesis']['source'];params=q['accepted']['hypothesis']['defaults']
+        def wrap(blob):
+            data=struct.pack('<8sI',b'SKFUG001',1)+struct.pack('<II5d',1,len(blob),*params,1.)+blob
+            return data+struct.pack('<I',zlib.crc32(data)&0xffffffff)
+        raw=compile_signal(source,optimize=False);opt=compile_signal(source)
+        self.assertLessEqual(opt[8],raw[8])
+        for rate in (44100,48000,96000):
+            x=fixture(rate,287.,.8)[1]
+            self.assertEqual(render(wrap(raw),rate,x,17),render(wrap(opt),rate,x,256))
+        with tempfile.TemporaryDirectory() as tmp:
+            k=Knowledge(tmp);key=k.append(q);self.assertEqual(k.read()[key]['report']['accepted']['sha256'],q['accepted']['sha256'])
+        print('PASS autonomous native campaign',q['candidate_count'],q['baseline_holdout'],q['accepted_holdout'],
+              'ns/frame',q['baseline']['ns_per_frame'],q['accepted']['ns_per_frame'],
+              'compiler registers',raw[8],opt[8],'Pareto',len(q['pareto']),flush=True)
