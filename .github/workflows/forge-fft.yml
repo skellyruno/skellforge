@@ -10,6 +10,8 @@ on:
       - 'skellforge/factory_failure_intelligence.py'
       - 'skellforge/factory_capability_synthesis.py'
       - 'skellforge/factory_capability_registry.py'
+      - 'skellforge/factory_abstraction.py'
+      - 'tests/test_abstraction.py'
       - 'tests/test_capability_synthesis.py'
       - 'tests/generalization_oracles.py'
       - 'tests/test_engineering.py'
@@ -66,3 +68,6 @@ jobs:
 
       - name: Verify synthesized capability contracts and analytic bounds
         run: python -m unittest discover -s tests -p test_capability_synthesis.py -v
+
+      - name: Verify recurrent automatic differentiation and exact normalization
+        run: python -m unittest discover -s tests -p test_abstraction.py -v

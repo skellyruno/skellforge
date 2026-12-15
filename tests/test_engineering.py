@@ -247,7 +247,7 @@ extern "C" double forge_measure(void* h,unsigned blocks) noexcept {
             newheld=[composed(44100,6361,.76),composed(96000,6362,.91)]
             reuse_result=qualify_reuse(render,measure,reopened,reuse,newheld,ledger=ledger)
             self.assertTrue(reuse_result['promoted'],reuse_result)
-            self.assertTrue(reuse_result['solved'])
+            self.assertTrue(reuse_result['solved'],reuse_result)
             self.assertLess(max(reuse_result['accepted_errors']),.05)
             with self.assertRaisesRegex(ValueError,'spent'):
                 qualify_reuse(render,measure,reopened,reuse,newheld,ledger=ledger)
@@ -267,3 +267,47 @@ extern "C" double forge_measure(void* h,unsigned blocks) noexcept {
                   'baseline candidates',reuse['plan']['baseline_candidates'],
                   'additional candidates',reuse['plan']['additional_candidates'],
                   'wrong target rejected',not rejection['admitted'],flush=True)
+            # Independently admit a second member with the same lag topology.
+            def second_fixture(rate,seed,amp):
+                rng=random.Random(seed);x=[];y=[]
+                for i in range(4096):
+                    v=amp*rng.uniform(-1,1);x.append(v)
+                    z=.37*v-.13*(x[-2] if i>=1 else 0.)
+                    z+=.42*(y[-1] if i>=1 else 0.)+.19*(y[-2] if i>=2 else 0.)
+                    y.append(z)
+                return rate,x,y
+            second_prior=plan(render,measure,[second_fixture(48000,6400,.8)],budget=48)
+            second_failure=assess(render,second_prior,[second_fixture(44100,6401,.7)],ledger=ledger)
+            self.assertFalse(second_failure['solved'])
+            second_plan=synthesize(render,measure,second_prior,second_failure,[second_fixture(48000,6402,.75)])
+            second_result=qualify_synthesis(render,measure,second_plan,[second_fixture(44100,6403,.7),
+                        second_fixture(96000,6404,.85)],ledger=ledger)
+            self.assertTrue(second_result['promoted'],second_result)
+            fk=reopened.append({'release_qualified':False,'result':second_failure})
+            sk=reopened.append({'release_qualified':False,'plan':second_plan,'result':second_result},(fk,))
+            ak,ad=admit(render,measure,reopened,sk,[second_fixture(44100,6405,.73),
+                         second_fixture(96000,6406,.81)],ledger=ledger)
+            self.assertTrue(ad['admitted'])
+            from skellforge.factory_abstraction import abstract_family,discover,qualify_abstraction
+            family=abstract_family(reopened,[admission,ak])
+            self.assertEqual((family['family']['input_order'],family['family']['output_order']),(1,2))
+            # A distinct nonlinear target uses the inferred lag topology.
+            def nonlinear(rate,seed,amp):
+                rng=random.Random(seed);x=[];y=[]
+                for i in range(4096):
+                    v=amp*rng.uniform(-1,1);x.append(v)
+                    z=.61*v+.17*(x[-2] if i>=1 else 0.)
+                    z+=.57*math.tanh(y[-1] if i>=1 else 0.)-.24*math.tanh(y[-2] if i>=2 else 0.)
+                    y.append(z)
+                return rate,x,y
+            abstract=discover(render,measure,reopened,family,[nonlinear(48000,6450,.89)])
+            held=[nonlinear(44100,6451,.77),nonlinear(96000,6452,.96)]
+            report=qualify_abstraction(render,measure,reopened,abstract,held,ledger=ledger)
+            self.assertTrue(report['promoted'],report)
+            self.assertLess(max(report['accepted_errors']),1e-10)
+            self.assertEqual(report['accepted_descriptor']['operator']['operator']['basis'],'tanh-feedback')
+            key=reopened.append({'release_qualified':False,'plan':abstract,'result':report},(admission,ak))
+            self.assertEqual(set(reopened.read()[key]['parents']),{admission,ak})
+            print('PASS recursive abstraction',family['sha256'],'linear',report['baseline_errors'],
+                  'nonlinear',report['accepted_errors'],'semantic error',report['native_reference_error'],
+                  'simplification',report['simplification_error'],'cases',report['semantic_cases'],flush=True)

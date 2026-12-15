@@ -88,7 +88,7 @@ def admitted(knowledge,key):
 def reuse_plan(render,benchmark,knowledge,key,training,*,max_ns_per_frame=100000.):
     """Search a new task using the frozen V38 baseline plus up to 7 extra
     candidates: admitted operator alone, and both orders with three trained
-    single-stage seeds. No refitting of the admitted capability.
+    single-stage seeds ranked on the admitted operator's output. No refitting of the admitted capability.
     """
     cap,prior,cap_sha=admitted(knowledge,key)
     train,seen=_fixtures(training,prior)
@@ -96,8 +96,18 @@ def reuse_plan(render,benchmark,knowledge,key,training,*,max_ns_per_frame=100000
     p=baseline_plan['plan'];baseline=p['selected'];rows=[]
     seed=Stage('stage_1','signal',cap.source())
     rows.append(_row([seed],'admitted-alone',render,benchmark,train,max_ns_per_frame))
-    singles=sorted((r for r in p['trials'] if len(r['stages'])==1 and r['within_cost']
-                    and r['stages'][0]['source']!='out=x'),key=lambda r:(r['error'],r['sha256']))[:3]
+    # Context-conditioned companion selection: score the seed against
+    # transformed training input, not the original signal. This is an
+    # additional training search and is accounted for separately.
+    graph=compile_graph([seed])
+    transformed=[(r,render(graph['capsule'],r,x,256),y) for r,x,y in train]
+    context=[]
+    for r in p['trials']:
+        if len(r['stages'])!=1 or not r['within_cost'] or r['stages'][0]['source']=='out=x':continue
+        g=_graph(r)
+        errors=_score(render,g,transformed)
+        context.append((max(errors),r['sha256'],r))
+    singles=[r for _,_,r in sorted(context,key=lambda row:row[:2])[:3]]
     for r in singles:
         s=Stage(**r['stages'][0])
         for pair in ([seed,replace(s,key='stage_2')],[s,replace(seed,key='stage_2')]):
@@ -107,7 +117,7 @@ def reuse_plan(render,benchmark,knowledge,key,training,*,max_ns_per_frame=100000
     data={'schema':1,'admission_key':key,'capability_sha256':cap_sha,'grammar_sha256':p['grammar_sha256'],
           'training_inputs':sorted(seen),'training_fixtures':p['training_fixtures'],
           'baseline':baseline,'selected':selected,'baseline_candidates':p['candidate_count'],
-          'additional_candidates':len(rows),'trials':rows,'max_ns_per_frame':max_ns_per_frame}
+          'additional_candidates':len(rows),'context_rankings':len(context),'trials':rows,'max_ns_per_frame':max_ns_per_frame}
     return {'plan':data,'sha256':_hash(data)}
 
 def qualify_reuse(render,benchmark,knowledge,frozen,holdout,*,ledger):
