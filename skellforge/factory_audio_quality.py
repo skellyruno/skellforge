@@ -119,6 +119,13 @@ def tone_metrics(render,rate,bin_index,amp,drive,factor,*,n=512):
     y=tuple(render(rate*factor,x,drive))
     if len(y)!=len(x) or any(not math.isfinite(z) for z in y):raise ValueError('Invalid nonlinear render')
     output=_decimate_periodic(y,factor)
+    return measure_tone_output(output,rate,bin_index,amp,drive,factor,n=n)
+
+def measure_tone_output(output,rate,bin_index,amp,drive,factor,*,n=512):
+    if rate not in (44100,48000) or factor not in (1,2,4) or not 0<bin_index<n//2 or not 0<amp<=1 or not 1<=drive<=5:
+        raise ValueError('Invalid tone fixture')
+    if len(output)!=n or any(not math.isfinite(v) for v in output):
+        raise ValueError('Invalid base-rate output')
     # Independently integrate the continuous tanh waveform over phase,
     # retaining all odd harmonics below base Nyquist. No base-rate
     # distorted waveform used as a target.

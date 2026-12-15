@@ -5,6 +5,9 @@ on:
       - 'skellforge/factory_signal_plugin.py'
       - 'skellforge/factory_signal_ir.py'
       - 'tests/test_factory_signal_plugin.py'
+      - 'skellforge/factory_audio_quality.py'
+      - 'skellforge/factory_quality_cost.py'
+      - 'tests/test_factory_quality_cost.py'
       - 'skellforge/factory_signal_design.py'
       - 'tests/test_signal_design.py'
       - 'tests/test_signal_delay.py'
@@ -21,7 +24,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v5
       - name: Compile and qualify portable original algorithm capsules
@@ -44,3 +47,13 @@ jobs:
         env:
           FORGE_MODULATION_TEST: '1'
         run: python -m unittest discover -s tests -p test_signal_modulation.py -v
+      - name: Qualify native quality-constrained kernel selection
+        env:
+          FORGE_QUALITY_COST_TEST: '1'
+          FORGE_QUALITY_EVIDENCE: quality-cost.json
+        run: python -m unittest discover -s tests -p test_factory_quality_cost.py -v
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Quality-Cost-R12-${{ matrix.os }}
+          path: quality-cost.json
+          if-no-files-found: error
