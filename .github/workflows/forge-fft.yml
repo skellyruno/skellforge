@@ -8,6 +8,8 @@ on:
       - 'skellforge/factory_engineering.py'
       - 'skellforge/factory_generalization.py'
       - 'skellforge/factory_failure_intelligence.py'
+      - 'skellforge/factory_capability_synthesis.py'
+      - 'tests/test_capability_synthesis.py'
       - 'tests/generalization_oracles.py'
       - 'tests/test_engineering.py'
       - 'skellforge/factory_unified_product.py'
@@ -60,3 +62,6 @@ jobs:
         env:
           FORGE_ENGINEERING_TEST: '1'
         run: python -m unittest discover -s tests -p test_engineering.py -v
+
+      - name: Verify synthesized capability contracts and analytic bounds
+        run: python -m unittest discover -s tests -p test_capability_synthesis.py -v

@@ -184,3 +184,43 @@ extern "C" double forge_measure(void* h,unsigned blocks) noexcept {
                   'delay seconds',repair['plan']['selected']['delay_seconds'],
                   'prior',repaired['prior_errors'],'comparator',repaired['memoryless_comparator_errors'],
                   'accepted',repaired['accepted_errors'],'hash',repaired['accepted_sha256'],flush=True)
+            # New challenge: a stable discrete-time recurrence outside V38's
+            # primitive bank. Independent oracle, no topology/coefficients
+            # supplied to the solver. Different seeds and rates.
+            from skellforge.factory_capability_synthesis import synthesize,qualify_synthesis,load_capability
+            def recurrence_fixture(rate,seed,amp):
+                rng=random.Random(seed);x=[];y=[]
+                for i in range(4096):
+                    v=amp*rng.uniform(-1,1);x.append(v)
+                    z=.29*v+.17*(x[-2] if i>=1 else 0.)
+                    z+=.51*(y[-1] if i>=1 else 0.)-.27*(y[-2] if i>=2 else 0.)
+                    y.append(z)
+                return rate,x,y
+            training=[recurrence_fixture(48000,6341,.8)]
+            prior=plan(render,measure,training,budget=48)
+            failed=assess(render,prior,[recurrence_fixture(44100,6342,.7)],ledger=ledger)
+            self.assertFalse(failed['solved'])
+            cap_plan=synthesize(render,measure,prior,failed,[recurrence_fixture(48000,6343,.75)])
+            self.assertEqual(cap_plan['plan']['structural_attempts'],9)
+            result=qualify_synthesis(render,measure,cap_plan,[recurrence_fixture(44100,6344,.7),
+                                                            recurrence_fixture(96000,6345,.85)],ledger=ledger)
+            self.assertTrue(result['promoted'],result)
+            self.assertTrue(result['solved'])
+            self.assertLess(max(result['accepted_errors']),1e-10)
+            self.assertEqual(result['semantic_check']['cases'],16)
+            self.assertTrue(result['semantic_check']['passed'])
+            cap=load_capability(result['accepted_capability'])
+            self.assertEqual(len(cap.feedback),2)
+            # Reuse the generated operator as a first stage in a separate
+            # composed graph; verify against an independent sequence oracle.
+            from skellforge.factory_unified_dsp import Stage,compile_graph
+            g=compile_graph([Stage('first','signal',cap.source()),Stage('second','signal','out=x*.5')])
+            rate,x,y=recurrence_fixture(96000,6346,.9)
+            got=render(g['capsule'],rate,x,17)
+            self.assertLess(max(abs(u-.5*v) for u,v in zip(got,y)),1e-10)
+            record=Knowledge(Path(tmp)/'research').append({'release_qualified':False,'result':result},(child,))
+            self.assertIn(child,Knowledge(Path(tmp)/'research').read()[record]['parents'])
+            print('PASS synthesized recurrence capability',cap_plan['plan']['native_candidates'],
+                  'prior',result['prior_errors'],'baseline',result['baseline_errors'],'accepted',result['accepted_errors'],
+                  'semantics',result['semantic_check'],'certificate',cap.certificate(),
+                  'capability',result['accepted_capability']['sha256'],flush=True)
