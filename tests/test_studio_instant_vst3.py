@@ -2,7 +2,7 @@ import tempfile
 from pathlib import Path
 import unittest
 from skellforge.studio_workbench import Session
-from skellforge.studio_instant_vst3 import graph_contract,strip_commas,verify_kit
+from skellforge.studio_instant_vst3 import graph_contract,strip_commas,verify_kit,check_metadata
 class Contract(unittest.TestCase):
     def test_separate_identity_and_same_state(self):
         s=Session('Build a plugin with EQ, compressor and saturation')
@@ -19,3 +19,16 @@ class Contract(unittest.TestCase):
         self.assertEqual(strip_commas('{"a": [1,], "b": ",}",}'),'{"a": [1], "b": ",}"}')
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(FileNotFoundError):verify_kit(Path(tmp))
+
+    def test_metadata_rejects_empty_bundle_and_swapped_class_ids(self):
+        m,_,_=graph_contract(Session('Build a plugin with EQ'))
+        name='Skell Forge Test Instant DEV'
+        doc={'Name':name,'Version':'0.1.0','Classes':[
+            {'Category':'Audio Module Class','CID':m['processor_fuid'],'Name':name},
+            {'Category':'Component Controller Class','CID':m['controller_fuid'],'Name':name+' Edit'}]}
+        check_metadata(doc,name,m)
+        doc['Name']=''
+        with self.assertRaises(ValueError):check_metadata(doc,name,m)
+        doc['Name']=name
+        doc['Classes'][0]['CID'],doc['Classes'][1]['CID']=doc['Classes'][1]['CID'],doc['Classes'][0]['CID']
+        with self.assertRaises(ValueError):check_metadata(doc,name,m)

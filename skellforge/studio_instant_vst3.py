@@ -62,6 +62,16 @@ def strip_commas(source):
         else:out.append(c)
     return ''.join(out)
 
+def check_metadata(doc,name,m):
+    expected={
+        ('Audio Module Class',m['processor_fuid'],name),
+        ('Component Controller Class',m['controller_fuid'],name+' Edit'),
+    }
+    classes=doc.get('Classes',[])
+    if (doc.get('Name')!=name or doc.get('Version')!='0.1.0' or len(classes)!=2 or
+        {(c.get('Category'),str(c.get('CID','')).upper(),c.get('Name')) for c in classes}!=expected):
+        raise ValueError('Actual registered classes do not match exported product')
+
 def export(session,dest):
     if sys.platform!='win32':raise ValueError('Instant VST3 export requires Windows x64')
     kit=kit_root();km=verify_kit(kit)
@@ -85,12 +95,11 @@ def export(session,dest):
             r=run_hidden([str(x) for x in args],capture_output=True,text=True,errors='replace',timeout=timeout,cwd=root,env=env)
             if r.returncode:raise RuntimeError('Native qualification failed: '+(r.stdout+r.stderr)[-6000:])
             return r.stdout+r.stderr
-        run([kit/'moduleinfotool.exe','-create','-version','0.1.0','-path',bundle,'-output',metadata],60)
+        run([kit/'moduleinfotool.exe','-create','-version','0.1.0','-path',bundle.resolve().as_posix(),'-output',metadata.resolve().as_posix()],60)
         doc=json.loads(strip_commas(metadata.read_text(encoding='utf-8')))
-        if doc['Name']!=name or len(doc['Classes'])!=2 or {c['CID'].upper() for c in doc['Classes']}!={m['processor_fuid'],m['controller_fuid']}:
-            raise ValueError('Actual registered classes do not match exported product')
+        check_metadata(doc,name,m)
         metadata.write_text(json.dumps(doc,indent=2)+'\n',encoding='utf-8')
-        run([kit/'validator.exe',bundle],240)
+        run([kit/'validator.exe',bundle.resolve().as_posix()],240)
         # Preserve selected normalized targets as both the initial graph and
         # an explicit preset. Do not package arbitrary paths or user audio.
         content={bundle.name+'/'+p.relative_to(bundle).as_posix():p.read_bytes() for p in bundle.rglob('*') if p.is_file()}
