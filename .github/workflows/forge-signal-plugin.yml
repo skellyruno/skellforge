@@ -1,0 +1,25 @@
+name: Forge original signal plugin capsule
+on:
+  pull_request:
+    paths:
+      - 'skellforge/factory_signal_plugin.py'
+      - 'skellforge/factory_signal_ir.py'
+      - 'tests/test_factory_signal_plugin.py'
+      - '.github/workflows/forge-signal-plugin.yml'
+concurrency:
+  group: forge-signal-plugin-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  capsule:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+      - name: Compile and qualify portable original algorithm capsules
+        env:
+          FORGE_SIGNAL_CAPSULE_TEST: '1'
+        run: python -m unittest discover -s tests -p test_factory_signal_plugin.py -v
