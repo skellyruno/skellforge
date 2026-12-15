@@ -320,6 +320,12 @@ extern "C" int forge_signal_set(void* h,unsigned slot,double value)noexcept{
     if(p.params[slot]!=value){p.params[slot]=value;refresh(p);}
     return 1;
 }
+// Serialized processing-owner observation, not a cross-thread meter API.
+// The caller must publish a separate synchronized copy to any UI.
+extern "C" int forge_signal_read_state(void* h,unsigned channel,unsigned slot,double* out)noexcept{
+    if(!h||!out||channel>=2||slot>=4)return 0;
+    *out=static_cast<const Program*>(h)->states[channel][slot];return 1;
+}
 extern "C" int forge_signal_process64(void* h,const double*const* i,double*const* o,std::size_t n)noexcept{return process(h,i,o,n);}
 extern "C" int forge_signal_process32(void* h,const float*const* i,float*const* o,std::size_t n)noexcept{return process(h,i,o,n);}
 '''

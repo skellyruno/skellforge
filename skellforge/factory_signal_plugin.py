@@ -100,6 +100,8 @@ extern "C" {
 struct ForgeSignalEvent {std::uint32_t offset,id;double value;};
 void* forge_signal_capsule_create(double,std::size_t,const unsigned char*,std::size_t) noexcept;
 void forge_signal_capsule_destroy(void*) noexcept;
+// Read after a completed process call on its serialized owner; no concurrent render.
+int forge_signal_capsule_read_state(void*,unsigned,unsigned,double*) noexcept;
 int forge_signal_capsule_process32(void*,const float*const*,float*const*,std::size_t,const ForgeSignalEvent*,unsigned) noexcept;
 int forge_signal_capsule_process64(void*,const double*const*,double*const*,std::size_t,const ForgeSignalEvent*,unsigned) noexcept;
 }
@@ -161,6 +163,10 @@ extern "C" void* forge_signal_capsule_create(double rate,std::size_t frames,cons
     return h.release();
 }
 extern "C" void forge_signal_capsule_destroy(void* p)noexcept{delete static_cast<signal_capsule::Handle*>(p);}
+extern "C" int forge_signal_capsule_read_state(void* p,unsigned channel,unsigned slot,double* out)noexcept{
+    if(!p)return 0;
+    return forge_signal_read_state(static_cast<signal_capsule::Handle*>(p)->program,channel,slot,out);
+}
 extern "C" int forge_signal_capsule_process32(void* p,const float*const* i,float*const* o,std::size_t n,const ForgeSignalEvent* e,unsigned k)noexcept{return signal_capsule::render(p,i,o,n,e,k);}
 extern "C" int forge_signal_capsule_process64(void* p,const double*const* i,double*const* o,std::size_t n,const ForgeSignalEvent* e,unsigned k)noexcept{return signal_capsule::render(p,i,o,n,e,k);}
 '''
@@ -169,7 +175,7 @@ def emit(folder):
     folder=Path(folder);folder.mkdir()
     (folder/'signal.cpp').write_text(RUNTIME+CAPSULE_CPP,encoding='utf-8')
     (folder/'ForgeSignalCapsule.h').write_text(HEADER_CPP,encoding='utf-8')
-    (folder/'signal.def').write_text('EXPORTS\n'+''.join('    forge_signal_capsule_'+s+'\n' for s in ('create','destroy','process32','process64')),encoding='ascii')
+    (folder/'signal.def').write_text('EXPORTS\n'+''.join('    forge_signal_capsule_'+s+'\n' for s in ('create','destroy','process32','process64','read_state')),encoding='ascii')
     (folder/'CMakeLists.txt').write_text('cmake_minimum_required(VERSION 3.20)\nproject(ForgeSignalCapsule LANGUAGES CXX)\nadd_library(forge-signal SHARED signal.cpp)\ntarget_compile_features(forge-signal PRIVATE cxx_std_17)\nif(MSVC)\n target_sources(forge-signal PRIVATE signal.def)\n target_compile_options(forge-signal PRIVATE /O2 /fp:strict)\n set_property(TARGET forge-signal PROPERTY MSVC_RUNTIME_LIBRARY MultiThreaded)\nelse()\n target_compile_options(forge-signal PRIVATE -O3 -fno-fast-math -ffp-contract=off)\nendif()\n',encoding='utf-8')
 if __name__=='__main__':
     import sys

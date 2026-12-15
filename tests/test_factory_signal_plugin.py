@@ -14,6 +14,18 @@ from skellforge.factory_signal_ir import reference
 class Event(c.Structure):
     _fields_=[('offset',c.c_uint32),('id',c.c_uint32),('value',c.c_double)]
 class Contracts(unittest.TestCase):
+    def test_soft_knee_continuity(self):
+        from skellforge.factory_professional_dynamics import gain_db,source,session
+        for threshold in (-30.,-18.,-6.):
+            for ratio in (1.,2.,8.):
+                for boundary in (threshold-3,threshold+3):
+                    e=1e-5;g=lambda x:gain_db(x,threshold,ratio)
+                    self.assertAlmostEqual((g(boundary)-g(boundary-e))/e,(g(boundary+e)-g(boundary))/e,delta=1e-5)
+                self.assertEqual(gain_db(threshold-3,threshold,ratio),0.)
+                self.assertAlmostEqual(gain_db(threshold+6,threshold,ratio),-6*(1-1/ratio))
+        self.assertEqual(session().program[:8],b'SKSIG005')
+        with self.assertRaises(ValueError):source(0,3)
+
     def test_stereo_reference(self):
         from skellforge.factory_stereo_dynamics import session,oracle,DEFAULTS
         s=session();self.assertEqual(s.program[:8],b'SKSIG005')
@@ -137,4 +149,60 @@ class Compiled(unittest.TestCase):
                     finally:d.forge_signal_capsule_destroy(h)
                 self.assertEqual(*rendered)
         print('PASS stereo linked dynamics',stereo_cases,'native cases; max reference discrepancy',maximum,flush=True)
+        from skellforge.factory_professional_dynamics import session as soft_session,oracle as soft_oracle,DEFAULTS as SOFT_DEFAULTS,optimize,qualify_preset
+        soft=soft_session();soft_ids=list(soft.values)
+        meter=d.forge_signal_capsule_read_state
+        meter.argtypes=[c.c_void_p,c.c_uint,c.c_uint,c.POINTER(c.c_double)];meter.restype=c.c_int
+        def render_soft(rate,l,r,p,events=None,block=256,bits=64,verify=False):
+            T=c.c_double if bits==64 else c.c_float;P=c.POINTER(T);fn=getattr(d,'forge_signal_capsule_process'+str(bits))
+            fn.argtypes=[c.c_void_p,c.POINTER(P),c.POINTER(P),c.c_size_t,c.POINTER(Event),c.c_uint];fn.restype=c.c_int
+            s=soft_session()
+            for j,value in enumerate(p):s.set(soft_ids[j],value)
+            blob=s.capsule();h=d.forge_signal_capsule_create(rate,block,blob,len(blob));self.assertTrue(h)
+            n=len(l);a,b,u,v=(T*n)(*l),(T*n)(*r),(T*n)(),(T*n)()
+            ref=soft_oracle(list(a),list(b),p,rate,events) if verify else None
+            try:
+                for start in range(0,n,block):
+                    end=min(start+block,n)
+                    ev=[Event(k-start,soft_ids[j],value) for k,items in sorted((events or {}).items()) if start<=k<end for j,value in items]
+                    buf=(Event*len(ev))(*ev);ptr=lambda z:c.cast(c.byref(z,start*c.sizeof(T)),P)
+                    self.assertEqual(fn(h,(P*2)(ptr(a),ptr(b)),(P*2)(ptr(u),ptr(v)),end-start,buf,len(ev)),1)
+                    if verify:
+                        for channel in (0,1):
+                            m=c.c_double(-1)
+                            self.assertEqual(meter(h,channel,1,c.byref(m)),1)
+                            self.assertAlmostEqual(m.value,ref[2][end-1],delta=1e-10)
+                        self.assertEqual(meter(h,2,1,c.byref(m)),0)
+                        self.assertEqual(meter(h,0,4,c.byref(m)),0)
+                if verify:
+                    self.assertLess(max(abs(x-y) for actual,want in zip((u,v),ref[:2]) for x,y in zip(actual,want)),2e-6 if bits==32 else 1e-10)
+                return list(u),list(v)
+            finally:d.forge_signal_capsule_destroy(h)
+        soft_cases=0
+        for rate in (44100,48000,96000,192000):
+            n=int(.08*rate);l=[.6*math.sin(.17*i) for i in range(n)];r=[.05*math.cos(.22*i) for i in range(n)]
+            l[7]=float('nan');r[17]=float('inf')
+            events={n//3:((0,.05),(1,.95)),2*n//3:((0,.95),(1,.02))}
+            for bits in (32,64):
+                a=render_soft(rate,l,r,SOFT_DEFAULTS,events,17,bits,True)
+                b=render_soft(rate,l,r,SOFT_DEFAULTS,events,256,bits,True)
+                self.assertEqual(a,b);soft_cases+=2
+        def fixture(rate,seed):
+            # Distinct deterministic stereo burst patterns, no private audio.
+            n=int(.16*rate)
+            l=[];r=[]
+            for i in range(n):
+                t=i/rate;phase=(t*(9+seed%3)+seed*.137)%1.
+                level=.82 if phase<.55 else .065
+                l.append(level*math.sin(2*math.pi*(137+seed*13)*t+.17*seed))
+                r.append(.73*level*math.cos(2*math.pi*(191+seed*7)*t+.11*seed))
+            return rate,l,r
+        train=[fixture(48000,3),fixture(48000,7)]
+        frozen=optimize(render_soft,train)
+        result=qualify_preset(render_soft,frozen,[fixture(44100,11),fixture(96000,17)])
+        self.assertEqual(result['accepted'],frozen['plan']['candidate'] if result['promoted'] else frozen['plan']['baseline'])
+        with self.assertRaises(ValueError):qualify_preset(render_soft,frozen,[train[0],fixture(96000,17)])
+        print('PASS soft-knee dynamics and actual state metering',soft_cases,'native cases; objective preset search',
+              len(frozen['plan']['trials']),'candidates', 'selected',frozen['plan']['candidate'],'result',result,flush=True)
+
 
