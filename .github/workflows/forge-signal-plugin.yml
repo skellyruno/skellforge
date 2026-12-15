@@ -10,6 +10,8 @@ on:
       - 'tests/test_factory_quality_cost.py'
       - 'skellforge/factory_streaming_quality.py'
       - 'tests/test_factory_streaming_quality.py'
+      - 'skellforge/factory_computational_sufficiency.py'
+      - 'tests/test_factory_computational_sufficiency.py'
       - 'skellforge/factory_signal_design.py'
       - 'tests/test_signal_design.py'
       - 'tests/test_signal_delay.py'
@@ -68,4 +70,14 @@ jobs:
         with:
           name: Streaming-Quality-Cost-R13-${{ matrix.os }}
           path: streaming-quality-cost.json
+          if-no-files-found: error
+      - name: Qualify operation-level computational sufficiency
+        env:
+          FORGE_SUFF_TEST: '1'
+          FORGE_SUFF_EVIDENCE: sufficiency.json
+        run: python -m unittest discover -s tests -p test_factory_computational_sufficiency.py -v
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Computational-Sufficiency-R14-${{ matrix.os }}
+          path: sufficiency.json
           if-no-files-found: error
