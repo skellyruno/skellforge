@@ -17,6 +17,8 @@ on:
       - 'skellforge/factory_execution_intelligence.py'
       - 'skellforge/factory_active_execution.py'
       - 'skellforge/factory_experiment_intelligence.py'
+      - 'skellforge/factory_capability_evolution.py'
+      - 'tests/test_capability_evolution.py'
       - 'tests/test_experiment_intelligence.py'
       - 'tests/test_active_execution.py'
       - 'tests/test_execution_intelligence.py'
@@ -101,3 +103,6 @@ jobs:
 
       - name: Verify research capability-gap diagnostics
         run: python -m unittest discover -s tests -p test_experiment_intelligence.py -v
+
+      - name: Verify failure-driven exact coefficient expansion contracts
+        run: python -m unittest discover -s tests -p test_capability_evolution.py -v

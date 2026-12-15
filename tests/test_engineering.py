@@ -454,7 +454,7 @@ extern "C" double forge_measure(void* h,unsigned blocks) noexcept {
                     'promoted',result['promoted'],'multi-step',result['multi_step_win'],flush=True)
             # Research portfolio: block unrepresentable exact coefficients
             # before native timing; choose two of three unfamiliar tasks.
-            from skellforge.factory_experiment_intelligence import campaign,compare_campaigns
+            from skellforge.factory_experiment_intelligence import campaign as research_campaign,compare_campaigns
             portfolio=[
                 [Recurrence((.15625,),(.0625,)).descriptor() for _ in range(4)],
                 [Recurrence((.1,),()).descriptor() for _ in range(2)],
@@ -462,8 +462,8 @@ extern "C" double forge_measure(void* h,unsigned blocks) noexcept {
                  Recurrence((.375,),(.0625,)).descriptor(),Recurrence((.25,-.015625),()).descriptor()],
                 [Recurrence((.09375,.03125),(.0625,)).descriptor(),Recurrence((.3125,),(-.125,)).descriptor(),
                  Recurrence((.4375,),(.0625,)).descriptor(),Recurrence((.1875,-.03125),()).descriptor()]]
-            intelligent=campaign(portfolio,measure,current,active_history,hardware_id=identity,policy='learned')
-            fifo=campaign(portfolio,measure,current,active_history,hardware_id=identity,policy='fifo')
+            intelligent=research_campaign(portfolio,measure,current,active_history,hardware_id=identity,policy='learned')
+            fifo=research_campaign(portfolio,measure,current,active_history,hardware_id=identity,policy='fifo')
             ic=intelligent['campaign'];fc=fifo['campaign']
             self.assertEqual(len(ic['blocked_groups']),1)
             self.assertEqual(ic['actual_measurements'],4)
@@ -486,3 +486,30 @@ extern "C" double forge_measure(void* h,unsigned blocks) noexcept {
             print('PASS recursive experiment intelligence','blocked',ic['blocked_groups'],
                   'task candidates',[v['profile']['candidates'] for v in ic['tasks']],
                   'audit',audit,'model observations',len(ic['final_model']['model']['observations']),flush=True)
+            # Recover the actual blocked V48 exact-coefficient task. Reuse
+            # the qualified representational rule on a new feedback cascade.
+            from skellforge.factory_capability_evolution import discover as evolve_capability,qualify_extension as qualify_evolution,admitted_rule
+            blocked=next(v for v in ic['tasks'] if v['blocked'])
+            ev=evolve_capability(blocked['descriptors'],measure)
+            self.assertEqual(ev['plan']['failure']['group'],blocked['group'])
+            er=qualify_evolution(render,measure,ev,[probe(44100,6610),probe(96000,6611)],ledger=ledger)
+            self.assertTrue(er['equivalent'],er)
+            self.assertEqual(er['semantic_cases'],16)
+            rule=admitted_rule(ev,er)
+            ek=reopened.append({'release_qualified':False,'plan':ev,'result':er},(pk,))
+            record=reopened.read()[ek]['report']
+            rule=admitted_rule(record['plan'],record['result'])
+            novel=[Recurrence((.1,),(.2,)).descriptor(),Recurrence((.3,),(-.1,)).descriptor()]
+            next_ev=evolve_capability(novel,measure,prior_capability=rule)
+            next_er=qualify_evolution(render,measure,next_ev,[probe(44100,6612),probe(96000,6613)],ledger=ledger,
+                                     prior_inputs=er['holdout_inputs'])
+            self.assertTrue(next_er['equivalent'],next_er)
+            self.assertEqual(next_er['semantic_cases'],16)
+            nk=reopened.append({'release_qualified':False,'plan':next_ev,'result':next_er},(ek,))
+            self.assertIn(ek,reopened.read()[nk]['parents'])
+            for i,(ep,rr) in enumerate(((ev,er),(next_ev,next_er))):
+                print('PASS failure-driven coefficient evolution',i,'rejection',ep['plan']['failure']['rejection_counts'],
+                    'representation',ep['plan']['selected']['representation'],
+                    'stages',ep['plan']['baseline']['stage_count'],ep['plan']['selected']['stage_count'],
+                    'native error',rr['native_difference'],'reference error',rr['reference_difference'],
+                    'semantic cases',rr['semantic_cases'],'promoted',rr['promoted'],'timing',rr['timing'],flush=True)
