@@ -62,6 +62,16 @@ class Product:
                          bytes.fromhex(self.manifest['state_fingerprint']))
         data+=b''.join(struct.pack('<Id',p['id'],self.values[p['id']]) for p in params)+graph
         return data+struct.pack('<I',zlib.crc32(data)&0xffffffff)
+    def instant_pack(self):
+        # VST3 registration envelope, separate from the native product ABI.
+        # Initial adapter editor supports at most four five-control stages.
+        if len(self.graph['stages'])>4:raise ValueError('Unified Instant editor supports at most four stages')
+        payload=self.capsule()
+        data=struct.pack('<8sII16s16s16s32s',b'SKFGUP01',96+len(payload)+4,len(self.graph['stages']),
+                         uuid.UUID(self.product).bytes,bytes.fromhex(self.manifest['processor_fuid']),
+                         bytes.fromhex(self.manifest['controller_fuid']),
+                         bytes.fromhex(self.manifest['state_fingerprint']))+payload
+        return data+struct.pack('<I',zlib.crc32(data)&0xffffffff)
     def export(self,path):
         # Source project only; do not claim a DLL or VST3 was built.
         entries={'project.json':json_bytes(self.spec),'manifest.json':json_bytes(self.manifest),
@@ -183,3 +193,27 @@ def emit(folder):
     with exports.open('a',encoding='ascii') as f:
         for s in ('create','destroy','latency','state_size','get_state','set_state','process32','process64'):
             f.write('    forge_product_'+s+'\n')
+
+def emit_adapter(folder):
+    """Generate static host bridge source with isolated legacy signal symbols."""
+    p=Path(folder);emit(p)
+    cpp=p/'unified.cpp'
+    symbols=('create_at_rate','create','destroy','set','process32','process64')
+    prefix=''.join('#define forge_signal_'+s+' forge_unified_signal_'+s+'\n' for s in symbols)
+    cpp.write_text(prefix+cpp.read_text(encoding='utf-8'),encoding='utf-8')
+    (p/'ForgeUnifiedProduct.h').write_text('''#pragma once
+#include <cstddef>
+#include <cstdint>
+extern "C" {
+struct ForgeProductEvent {std::uint32_t offset,id;double value;};
+void* forge_product_create(double,unsigned,const unsigned char*,std::size_t) noexcept;
+void forge_product_destroy(void*) noexcept;
+unsigned forge_product_latency(void*) noexcept;
+int forge_product_process32(void*,const float*const*,float*const*,std::size_t,const ForgeProductEvent*,unsigned) noexcept;
+int forge_product_process64(void*,const double*const*,double*const*,std::size_t,const ForgeProductEvent*,unsigned) noexcept;
+}
+''',encoding='utf-8')
+
+if __name__=='__main__':
+    import sys
+    emit_adapter(sys.argv[1])

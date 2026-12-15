@@ -28,6 +28,8 @@ def digest(data):return hashlib.sha256(data).hexdigest()
 
 def graph_contract(session):
     from .factory_signal_plugin import SignalSession
+    from .factory_unified_product import Product
+    if isinstance(session,Product):return session.manifest,session.spec,session.instant_pack()
     if isinstance(session,SignalSession):return session.manifest,session.spec,session.capsule()
     if not compatible(session):raise ValueError('Instant export supports one to six original EQ, compressor and saturation stages')
     _,m,spec=compile_prompt(session.prompt,session.spec['product_uuid'],VARIANT)
@@ -40,7 +42,7 @@ def graph_contract(session):
 def verify_kit(root):
     root=Path(root).resolve()
     m=json.loads((root/'native-kit.json').read_text(encoding='utf-8'))
-    if m.get('schema')!=1 or m.get('abi') not in ('SKFGPK01','SKFGPK01+SKFGSG01') or set(m.get('files',{}))!=set(KIT_FILES):
+    if m.get('schema')!=1 or m.get('abi') not in ('SKFGPK01','SKFGPK01+SKFGSG01','SKFGPK01+SKFGSG01+SKFGUP01') or set(m.get('files',{}))!=set(KIT_FILES):
         raise ValueError('Unexpected Instant native kit')
     for name in KIT_FILES:
         p=root/name
@@ -79,9 +81,11 @@ def export(session,dest):
     kit=kit_root();km=verify_kit(kit)
     m,spec,pack=graph_contract(session)
     signal=pack[:8]==b'SKFGSG01'
-    if signal and km['abi']!='SKFGPK01+SKFGSG01':raise ValueError('Installed native kit does not support signal programs')
+    unified=pack[:8]==b'SKFGUP01'
+    if unified and km['abi']!='SKFGPK01+SKFGSG01+SKFGUP01':raise ValueError('Installed native kit does not support unified products')
+    if signal and km['abi'] not in ('SKFGPK01+SKFGSG01','SKFGPK01+SKFGSG01+SKFGUP01'):raise ValueError('Installed native kit does not support signal programs')
     if signal and int(session.program[5:8])>km.get('signal_ir_max',2):raise ValueError('Install a native kit supporting this signal instruction version')
-    name='Skell Forge '+session.spec['product_uuid'].replace('-','')[:12].upper()+(' Signal DEV' if signal else ' Instant DEV')
+    name='Skell Forge '+session.spec['product_uuid'].replace('-','')[:12].upper()+(' Unified DEV' if unified else ' Signal DEV' if signal else ' Instant DEV')
     dest=Path(dest).resolve()
     if dest.exists():raise FileExistsError(dest)
     with tempfile.TemporaryDirectory(prefix='forge-instant-vst3-') as tmp:

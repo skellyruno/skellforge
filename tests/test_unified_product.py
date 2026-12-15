@@ -18,6 +18,12 @@ class Contracts(unittest.TestCase):
     def test_project(self):
         p=Product.from_description('spectral: remove rumble; signal: soft clip with drive 2')
         ids=list(p.values);p.set(ids[-1],.25)
+        from skellforge.studio_instant_vst3 import graph_contract
+        pack=graph_contract(p)[2]
+        self.assertEqual(pack[:8],b'SKFGUP01')
+        self.assertEqual(pack[96:-4],p.capsule())
+        self.assertEqual(int.from_bytes(pack[8:12],'little'),len(pack))
+        self.assertEqual(pack[64:96],p.preset()[:32])
         self.assertEqual(len(ids),10)
         with tempfile.TemporaryDirectory() as root:
             path=Path(root)/'project.zip';p.export(path)
