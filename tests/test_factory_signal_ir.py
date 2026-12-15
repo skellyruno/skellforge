@@ -10,6 +10,7 @@ import tempfile
 import unittest
 import zlib
 from skellforge.factory_signal_ir import compile_signal,reference,search_transfer,RUNTIME
+from skellforge.factory_nonlinear_discovery import discover_nonlinear,candidates
 TEXT='out = (x*x + x*x)*.25 + s0*.75; s0 = (x*x + x*x)*.25 + s0*.75'
 class Contracts(unittest.TestCase):
     def test_bounded_language(self):
@@ -65,3 +66,28 @@ class Compiled(unittest.TestCase):
                 report=search_transfer(lambda program,x:render(program,x,block=256),train,hold)
                 self.assertTrue(report['selected']);self.assertEqual(report['candidate_count'],144)
                 print(cc,'PASS stateful signal IR parity, bounded program validation, native synthesis search',report,flush=True)
+                # Independent reference for a signal-history-dependent nonlinear
+                # transfer. Different burst pattern, phases, levels on holdout.
+                def fixture(phase,period,amp):
+                    samples=[];target=[];env=0.;alpha=math.exp(-1/(48000*.015))
+                    for i in range(6000):
+                        level=amp if (i//period)%2 else .06
+                        v=level*math.sin(2*math.pi*193*i/48000+phase)
+                        env=alpha*env+(1-alpha)*abs(v)
+                        drive=1+2*env
+                        samples.append(v);target.append(math.tanh(v*drive)/math.tanh(drive))
+                    return 48000,samples,target
+                def native(program,rate,x):
+                    self.assertEqual(rate,48000)
+                    return render(program,x,block=256)
+                q=discover_nonlinear(native,'add adaptive warmth',
+                    [fixture(.1,800,.8)],[fixture(.7,1200,.65),fixture(1.2,440,.9)])
+                self.assertTrue(q['stateful_discovery'],q['selected'])
+                self.assertLess(max(q['accepted_holdout_errors']),.95*max(q['baseline_holdout_errors']))
+                p=compile_signal(q['accepted']['source'])
+                for bits in (32,64):
+                    x=fixture(.8,500,.75)[1]
+                    self.assertEqual(render(p,x,bits,17),render(p,x,bits,256))
+                print(cc,'PASS nonlinear stateful discovery',
+                      {k:q[k] for k in ('candidate_count','baseline_holdout_errors',
+                      'accepted_holdout_errors','stateful_discovery')},q['accepted'],flush=True)

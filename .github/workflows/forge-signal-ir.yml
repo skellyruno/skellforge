@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'skellforge/factory_signal_ir.py'
+      - 'skellforge/factory_nonlinear_discovery.py'
       - 'tests/test_factory_signal_ir.py'
       - 'tests/test_signal_rate.py'
       - '.github/workflows/forge-signal-ir.yml'

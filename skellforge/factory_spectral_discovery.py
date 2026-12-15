@@ -70,7 +70,7 @@ def _mutations(genome,goals):
             if method!=genome.combine:yield replace(genome,combine=method)
 
 def discover(render,prompt,train,holdout,*,max_latency_ms,rounds=3,beam_width=2,
-             structural_budget=120):
+             structural_budget=120,memory=None):
     """Refine shape, topology, width, center, strength and FFT resolution.
 
     Baseline is the V29 parameter/resolution search on the SAME training data.
@@ -99,6 +99,7 @@ def discover(render,prompt,train,holdout,*,max_latency_ms,rounds=3,beam_width=2,
     train,holdout=checked(train),checked(holdout)
     if {x for _,x,_ in train}&{x for _,x,_ in holdout}:
         raise ValueError('Training and holdout input must differ')
+    context,learned=(memory.prepare(goals,train,holdout) if memory is not None else (None,[]))
     min_rate=min(rate for rate,_,_ in train+holdout)
     sizes=tuple(n for n in SIZES if 1000*n/min_rate<=max_latency_ms)
     if not sizes:raise ValueError('No FFT size fits latency budget')
@@ -139,7 +140,27 @@ def discover(render,prompt,train,holdout,*,max_latency_ms,rounds=3,beam_width=2,
             p=tuple(strengths)+defaults[len(goals):]
             evaluate(g,n,p,0)
     baseline=min(rows,key=rank);base_count=len(rows)
-    frontier=[baseline];expanded=set();remaining=structural_budget
+    # Reload only validated, compatible exact capsules. All historical winners
+    # compete afresh on training, and never change the V29 comparator.
+    learned_count=0
+    for row in learned:
+        try:
+            info=row['genome'];g1=Genome(tuple(info['shapes']),tuple(info['widths']),tuple(info['centers']),info['combine'])
+            if (len(g1.shapes)!=len(goals) or len(g1.widths)!=len(goals) or len(g1.centers)!=len(goals)
+                or any(s not in _SHAPES for s in g1.shapes)
+                or any(w not in (.5,.75,1.,1.5,2.) for w in g1.widths)
+                or any(c not in (.8,1.,1.2) for c in g1.centers)
+                or g1.combine not in ('product','max','sum')):
+                raise ValueError('Invalid learned genome')
+            n=row['size'];p=tuple(row['params'])
+            source=equation(goals,g1)
+            if source!=row['source'] or hashlib.sha256(capsule(source,p,n)).hexdigest()!=row['sha256']:
+                raise ValueError('Learned capsule mismatch')
+        except (KeyError,TypeError,ValueError,IndexError) as exc:
+            raise ValueError('Invalid learned capsule') from exc
+        if n in sizes and evaluate(g1,n,p,-1) is not None:learned_count+=1
+    frontier=sorted(rows,key=rank)[:beam_width] if learned_count else [baseline]
+    expanded=set();remaining=structural_budget
     for stage in range(1,rounds+1):
         new=[]
         for parent in frontier:
@@ -177,7 +198,8 @@ def discover(render,prompt,train,holdout,*,max_latency_ms,rounds=3,beam_width=2,
     def public(row):
         h=row['genome']
         return {**row,'genome':{'shapes':h.shapes,'widths':h.widths,'centers':h.centers,'combine':h.combine}}
-    return {'prompt':prompt,'goals':goals,'labels':design['labels'],
+    report={'prompt':prompt,'goals':goals,'labels':design['labels'],
+            'learned_candidates':learned_count,
             'candidate_count':len(rows),'baseline_candidates':base_count,
             'structural_candidates':len(architectures),'rejected_compile':rejected,
             'refinement_attempts':structural_budget-remaining,
@@ -188,3 +210,5 @@ def discover(render,prompt,train,holdout,*,max_latency_ms,rounds=3,beam_width=2,
             'latency_samples':accepted['size'],'worst_case_latency_ms':1000*accepted['size']/min_rate,
             'trials':[public(r) for r in rows],
             'listening_verified':False,'release_qualified':False}
+    if memory is not None:report['archive_record']=memory.append(context,report)
+    return report

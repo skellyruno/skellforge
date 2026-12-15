@@ -10,6 +10,7 @@ import unittest
 from skellforge.factory_spectral_program import capsule,design_spectral,emit,choose_resolution,design_spectral_intent,optimize_spectral_intent
 
 from skellforge.factory_spectral_discovery import discover, equation, seed, _mutations
+from skellforge.factory_discovery_memory import DiscoveryMemory
 
 class Contracts(unittest.TestCase):
     def test_design(self):
@@ -231,3 +232,26 @@ class Native(unittest.TestCase):
                 a=render(p,rate,x,bits,17);b=render(p,rate,x,bits,256)
                 self.assertEqual(a,b)
         print('PASS discovered capsule block parity: 8 cases',flush=True)
+        # Reopen on-disk evidence in a fresh object, use prior winner as a seed
+        # on different training audio and refuse reused holdout data.
+        with tempfile.TemporaryDirectory() as folder:
+            mem=DiscoveryMemory(folder)
+            first=discover(render,'reduce muddiness and tame harsh highs',
+                [narrow_fixture(48000,0,.11)],
+                [narrow_fixture(44100,5,.37),narrow_fixture(48000,-5,.83)],
+                max_latency_ms=25,structural_budget=120,memory=mem)
+            self.assertTrue(first['discovered_architecture'])
+            saved=DiscoveryMemory(folder)
+            second=discover(render,'reduce muddiness and tame harsh highs',
+                [narrow_fixture(48000,2,.22)],[narrow_fixture(44100,-3,.63)],
+                max_latency_ms=25,structural_budget=1,memory=saved)
+            self.assertEqual(second['learned_candidates'],1)
+            self.assertIn(first['accepted']['sha256'],[r['sha256'] for r in second['trials'] if r['stage']==-1])
+            self.assertEqual(len(saved.records()),2)
+            with self.assertRaisesRegex(ValueError,'previously used'):
+                discover(render,'reduce muddiness and tame harsh highs',
+                    [narrow_fixture(48000,2,.22)],[narrow_fixture(44100,5,.37)],
+                    max_latency_ms=25,memory=saved)
+            print('PASS persistent spectral reuse',second['learned_candidates'],
+                  'historical seed; fresh holdout',second['baseline_holdout_errors'],
+                  second['accepted_holdout_errors'],'promoted',second['promoted'],flush=True)
