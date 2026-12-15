@@ -118,10 +118,12 @@ def reference(program,samples,params=(0.,0.,0.,0.),*,rate=48000.,peer_samples=No
     state=[0.]*4;result=[]
     # Independent reference uses linear history instead of a ring buffer.
     histories={i:[] for i,r in enumerate(records) if r[0] in (16,19)}
-    if peer_samples is None:peer_samples=samples
-    samples,peer_samples=tuple(samples),tuple(peer_samples)
-    if len(samples)!=len(peer_samples):raise ValueError('Stereo reference lengths differ')
-    for x,peer in zip(samples,peer_samples):
+    if peer_samples is None:pairs=((x,x) for x in samples)
+    else:
+        samples,peer_samples=tuple(samples),tuple(peer_samples)
+        if len(samples)!=len(peer_samples):raise ValueError('Stereo reference lengths differ')
+        pairs=zip(samples,peer_samples)
+    for x,peer in pairs:
         values=[]
         for i,(op,a,b,slot,imm) in enumerate(records):
             if op==0:v=imm

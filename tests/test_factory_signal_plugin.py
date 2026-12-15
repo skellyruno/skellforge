@@ -19,6 +19,8 @@ class Contracts(unittest.TestCase):
         s=session();self.assertEqual(s.program[:8],b'SKSIG005')
         a,b=[.7]*1200,[.07]*1200
         expected=oracle(a,b,DEFAULTS,48000)
+        self.assertEqual(reference(s.program,iter(a),DEFAULTS),reference(s.program,a,DEFAULTS))
+        with self.assertRaises(ValueError):reference(s.program,a,DEFAULTS,peer_samples=b[:-1])
         for x,peer,want in ((a,b,expected[0]),(b,a,expected[1])):
             actual=reference(s.program,x,DEFAULTS,peer_samples=peer)
             self.assertLess(max(abs(u-v) for u,v in zip(actual,want)),1e-10)
