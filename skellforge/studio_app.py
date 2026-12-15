@@ -135,6 +135,10 @@ class StudioApp:
         self.visual_tab=tk.Frame(self.tabs,bg=BG);self.graph_tab=tk.Frame(self.tabs,bg=BG)
         self.tabs.add(self.visual_tab,text="04  UI DESIGN");self.tabs.add(self.graph_tab,text="05  DSP GRAPH")
         self.visual=VisualWorkspace(self,self.visual_tab);self.graph=GraphWorkspace(self,self.graph_tab)
+        from .studio_zip_import import ImportWorkspace
+        self.import_tab=tk.Frame(self.tabs,bg=BG)
+        self.tabs.add(self.import_tab,text="06  ZIP IMPORT / EXP")
+        self.import_workspace=ImportWorkspace(self,self.import_tab)
         self.tabs.bind("<<NotebookTabChanged>>",lambda e:self.visual.sync(self.session))
 
 
