@@ -418,3 +418,36 @@ extern "C" double forge_measure(void* h,unsigned blocks) noexcept {
                 plan_budgeted(family(.3125,.125),measure,model,hardware_id=identity+'-different',budget=2)
             with self.assertRaisesRegex(ValueError,'family reused'):
                 plan_budgeted(development[0],measure,model,hardware_id=identity,budget=2)
+            # Hold out mixed FIR/IIR and cancellation topologies, rather
+            # than merely new coefficients in the four-identical-stage bank.
+            from skellforge.factory_active_execution import active_plan,update_model,audit_active
+            targets=[
+                [Recurrence((.125,),(.25,)),Recurrence((.5,-.125),()),
+                 Recurrence((.25,.125),()),Recurrence((.25,),(-.125,))],
+                [Recurrence((.125,.0625),(.125,)),Recurrence((.25,),(-.25,)),
+                 Recurrence((.375,),(.125,)),Recurrence((.25,-.125),())]]
+            current=model;parent=mk
+            for i,chain in enumerate(targets):
+                ds=[c.descriptor() for c in chain]
+                active=active_plan(ds,measure,current,hardware_id=identity,min_budget=2,max_budget=4)
+                count=active['plan']['measured_candidates']
+                self.assertGreaterEqual(count,1)
+                self.assertLessEqual(count,4)
+                static=plan_budgeted(ds,measure,current,hardware_id=identity,budget=count,policy='static')
+                exhaustive=discover_sequence(ds,measure)
+                audit=audit_active(active,static,exhaustive)
+                result=qualify_sequence(render,measure,active,
+                    [probe(44100,6570+2*i),probe(96000,6571+2*i)],ledger=ledger)
+                self.assertTrue(result['selected_equivalent'],result)
+                self.assertTrue(result['one_step_equivalent'])
+                updated=update_model(current,active,hardware_id=identity)
+                self.assertEqual(updated['model']['parent_model'],current['sha256'])
+                self.assertEqual(len(updated['model']['observations']),len(current['model']['observations'])+count+1)
+                ak=reopened.append({'release_qualified':False,'plan':active,'result':result,'audit':audit},(parent,))
+                parent=reopened.append({'release_qualified':False,'model':updated},(ak,))
+                current=reopened.read()[parent]['report']['model']
+                with self.assertRaisesRegex(ValueError,'Previously measured'):
+                    active_plan(ds,measure,current,hardware_id=identity)
+                print('PASS adaptive execution search',i,'audit',audit,'model observations',
+                    len(current['model']['observations']),'native differences',result['native_differences'],
+                    'promoted',result['promoted'],'multi-step',result['multi_step_win'],flush=True)

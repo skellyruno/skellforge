@@ -15,6 +15,8 @@ on:
       - 'skellforge/factory_rational_transform.py'
       - 'skellforge/factory_transformation_sequences.py'
       - 'skellforge/factory_execution_intelligence.py'
+      - 'skellforge/factory_active_execution.py'
+      - 'tests/test_active_execution.py'
       - 'tests/test_execution_intelligence.py'
       - 'tests/test_transformation_sequences.py'
       - 'tests/test_rational_transform.py'
@@ -91,3 +93,6 @@ jobs:
 
       - name: Verify learned execution model contracts
         run: python -m unittest discover -s tests -p test_execution_intelligence.py -v
+
+      - name: Verify family-based execution uncertainty
+        run: python -m unittest discover -s tests -p test_active_execution.py -v
