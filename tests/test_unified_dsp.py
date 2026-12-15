@@ -100,3 +100,66 @@ class Native(unittest.TestCase):
             print('PASS whole-chain native architecture battle',q['candidate_count'],
                   q['baseline_holdout_errors'],q['accepted_holdout_errors'],
                   [s.key for s in q['accepted']['stages']],flush=True)
+            # Obtain source evidence from the actual native spectral engine,
+            # rather than constructing a synthetic "qualified" record.
+            from skellforge.factory_spectral_discovery import discover
+            from skellforge.factory_discovery_memory import DiscoveryMemory
+            from skellforge.factory_transfer_intelligence import transfer,import_structure
+            from skellforge.factory_signal_ir import compile_signal
+            def wrap(kind,blob,params):
+                data=struct.pack('<8sI',b'SKFUG001',1)+struct.pack('<II5d',kind,len(blob),*params,1.)+blob
+                return data+struct.pack('<I',zlib.crc32(data)&0xffffffff)
+            def spectral(blob,rate,x):
+                return render(wrap(2,blob,struct.unpack_from('<4d',blob,20)),rate,x)
+            def signal(blob,rate,x):
+                return render(wrap(1,blob,(0.,)*4),rate,x)
+            def narrow(rate,offset,phase):
+                tones=((300+offset,.22,10**(-12/20)),(455+offset,.17,1.),
+                       (4000+offset,.18,10**(-12/20)),(5500+offset,.16,1.),(1000,.15,1.))
+                a=[];b=[]
+                for i in range(10000):
+                    env=min(1.,i/1024,(9999-i)/1024)
+                    parts=[amp*math.sin(2*math.pi*f*i/rate+phase*(j+1))*env for j,(f,amp,gain) in enumerate(tones)]
+                    a.append(sum(parts));b.append(sum(v*t[2] for v,t in zip(parts,tones)))
+                return rate,a,b
+            archive=DiscoveryMemory(root/'transfer-memory')
+            source=discover(spectral,'reduce muddiness and tame harsh highs',
+                            [narrow(48000,0,.11)],[narrow(44100,5,.37),narrow(48000,-5,.83)],
+                            max_latency_ms=25,structural_budget=120,memory=archive)
+            self.assertTrue(source['promoted'])
+            evidence=archive.records()[0]
+            self.assertIn('smoothstep',import_structure(evidence)['shapes'])
+            corrupt={**evidence,'winner':{**evidence['winner'],'sha256':'0'*64}}
+            with self.assertRaises(ValueError):import_structure(corrupt)
+            # Independent mathematical targets use nested smoothstep in an
+            # envelope domain, not a spectral mask. Two different DSP tasks.
+            def temporal(domain,rate,phase,period,amp):
+                x=[];y=[];state=0.;a=math.exp(-1/(rate*.015))
+                for i in range(8000):
+                    level=amp if (i//period)%2 else .08
+                    v=level*math.sin(2*math.pi*193*i/rate+phase)
+                    state=abs(v)*(1-a)+state*a
+                    t=min(1.,2*state);t=t*t*(3-2*t);t=t*t*(3-2*t)
+                    if domain=='dynamics':target=v*(1-.5*t)
+                    else:
+                        drive=1+2*t;target=math.tanh(v*drive)/math.tanh(drive)
+                    x.append(v);y.append(target)
+                return rate,x,y
+            for index,domain in enumerate(('dynamics','saturation')):
+                training=[temporal(domain,48000,.2+index,800,.8)]
+                held=[temporal(domain,44100,.7+index,1000,.65),
+                      temporal(domain,96000,1.1+index,1400,.9)]
+                result=transfer(signal,evidence,domain,training,held)
+                self.assertTrue(result['promoted'],result['selected'])
+                self.assertEqual(result['accepted']['shape'],'smoothstep')
+                self.assertEqual(result['accepted']['depth'],2)
+                self.assertLess(max(result['accepted_holdout_errors']),1e-10)
+                blob=wrap(1,compile_signal(result['accepted']['source']),(0.,)*4)
+                for bits in (32,64):
+                    for rate,x,y in held:
+                        self.assertEqual(render(blob,rate,x,bits,17),render(blob,rate,x,bits,256))
+                with self.assertRaisesRegex(ValueError,'Reused'):
+                    transfer(signal,evidence,domain,training,training)
+                print('PASS cross-domain native transfer',domain,
+                      {k:result[k] for k in ('baseline_candidates','transfer_candidates','baseline_holdout_errors',
+                                              'accepted_holdout_errors','promoted')},result['accepted']['sha256'],flush=True)

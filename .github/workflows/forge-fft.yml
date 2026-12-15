@@ -4,6 +4,7 @@ on:
     paths:
       - 'skellforge/factory_spectral_program.py'
       - 'skellforge/factory_unified_dsp.py'
+      - 'skellforge/factory_transfer_intelligence.py'
       - 'skellforge/factory_unified_product.py'
       - 'tests/test_unified_product.py'
       - 'tests/test_unified_dsp.py'
