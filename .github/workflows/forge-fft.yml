@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - 'skellforge/factory_spectral_program.py'
+      - 'skellforge/factory_unified_dsp.py'
+      - 'tests/test_unified_dsp.py'
       - 'skellforge/factory_spectral_discovery.py'
       - 'skellforge/factory_discovery_memory.py'
       - 'skellforge/factory_signal_ir.py'
@@ -30,3 +32,8 @@ jobs:
         env:
           FORGE_FFT_CACHE_TEST: '1'
         run: python -m unittest discover -s tests -p test_spectral_cache.py -v
+
+      - name: Qualify unified native graph and whole-chain search
+        env:
+          FORGE_UNIFIED_TEST: '1'
+        run: python -m unittest discover -s tests -p test_unified_dsp.py -v
