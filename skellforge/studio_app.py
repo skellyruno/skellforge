@@ -13,6 +13,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from .studio_workbench import Session,audition,VOCAL_PRODUCT
 from .factory_signal_plugin import SignalSession
+from .factory_signal_design import design,EXAMPLE,control_hints
 
 BG = "#090b0b"
 PANEL = "#141818"
@@ -83,6 +84,7 @@ class StudioApp:
         self.prompt.pack(side="left",fill="x",expand=True,padx=10,pady=10)
         self.create_btn=self.button(bar,"CREATE",self.create);self.create_btn.pack(side="left",padx=5)
         self.button(bar,"VOCAL RECIPE",lambda:self.create(True),color=RAISED,fg=GREEN).pack(side="left",padx=5)
+        self.button(bar,"DESIGN",self.design_example,color=RAISED,fg=GREEN).pack(side="left",padx=5)
         self.button(bar,"EQUATION",self.equation_example,color=RAISED,fg=GREEN).pack(side="left",padx=5)
         self.button(bar,"OPEN",self.open_project,color=RAISED,fg=WHITE).pack(side="left",padx=(5,10))
         self.tabs=ttk.Notebook(self.root,style="Dark.TNotebook");self.tabs.pack(fill="both",expand=True,padx=20,pady=4)
@@ -127,6 +129,10 @@ class StudioApp:
     def notify(self,msg,error=False):self.status.configure(text=msg,fg=RED if error else MUTED)
     def write(self,widget,msg):
         widget.configure(state="normal");widget.insert("end",msg+"\n");widget.see("end");widget.configure(state="disabled")
+    def design_example(self):
+        if self.busy:return
+        self.prompt.delete(0,'end');self.prompt.insert(0,EXAMPLE);self.prompt.focus_set()
+        self.notify('Describe a supported signal design, then CREATE. No compiler needed.')
     def equation_example(self):
         if self.busy:return
         self.prompt.delete(0,'end');self.prompt.insert(0,'Equation: out = tanh(x*(1+4*p0))*(1-p1)+x*p1')
@@ -140,11 +146,15 @@ class StudioApp:
             if self.session and not verified and self.session.prompt==prompt:
                 self.notify("This prompt is already open; adjust controls or export.");return
             if self.session and not messagebox.askyesno("New project","Replace this in-memory project? Export first to retain it.",parent=self.root):return
-            session=SignalSession(prompt.split(':',1)[1].strip()) if prompt.lower().startswith('equation:') else Session(prompt,product)
+            plan=design(prompt) if prompt.lower().startswith('design:') else None
+            session=plan.session() if plan else SignalSession(prompt.split(':',1)[1].strip()) if prompt.lower().startswith('equation:') else Session(prompt,product)
             self.stop_audio();self.latest_audio=None;self.session=session
             if verified:self.prompt.delete(0,"end");self.prompt.insert(0,prompt)
             self.draw_modules();self.tabs.select(self.design)
-            self.notify("Project generated. No native build has been claimed.")
+            if plan:
+                self.write(self.log,"Generated original signal program: "+ " → ".join(plan.stages)+"\n"+plan.source)
+                self.notify("Original equations generated. Adjust controls, audition and export.")
+            else:self.notify("Project generated. No native build has been claimed.")
         except (ValueError,TypeError,KeyError) as exc:self.notify(str(exc),True)
     def open_project(self):
         if self.busy:return
@@ -166,6 +176,7 @@ class StudioApp:
         signal=isinstance(self.session,SignalSession)
         self.summary.configure(text=f"{m['program_registers']} instructions / 4 live controls / ORIGINAL SIGNAL" if signal else f"{len(m['chain'])} stages   /   {len(m['parameters'])} live controls   /   {m['variant']}")
         lookup={p['id']:p for p in m['parameters']}
+        hints=control_hints(self.session.spec['source']) if signal else {}
         modules=[{'family':'SIGNAL PROGRAM','source':'original equation','controls':[{'id':p['id'],'label':p['label']} for p in m['parameters']]}] if signal else m['editor_contract']['module_order']
         for i,module in enumerate(modules):
             panel=tk.Frame(self.modules,bg=PANEL,highlightthickness=1,highlightbackground=LINE)
@@ -178,13 +189,17 @@ class StudioApp:
             for entry in module['controls']:
                 p=lookup[entry['id']]
                 line=tk.Frame(panel,bg=PANEL);line.pack(fill="x",padx=12,pady=4)
-                self.label(line,entry['label'],width=11,anchor="w").pack(side="left")
+                hint=hints.get(int(entry['label'][1])) if signal else None
+                label=hint[0] if hint else entry['label']
+                self.label(line,label,width=12,anchor="w").pack(side="left")
                 value=self.label(line,"",color=GREEN,width=10,anchor="e");value.pack(side="right")
-                def changed(v,p=p,value=value):
+                def changed(v,p=p,value=value,hint=hint):
                     n=float(v);self.session.set(p['id'],n)
                     lo,hi=p['minimum'],p['maximum']
                     physical=lo*(hi/lo)**n if p['logarithmic'] else lo+(hi-lo)*n
-                    if p["unit"]=="Hz" and physical>=1000:display=f"{physical/1000:.2f} kHz"
+                    if hint:
+                        _,lo,hi,unit=hint;display=f"{lo+(hi-lo)*n:.2f} {unit}"
+                    elif p["unit"]=="Hz" and physical>=1000:display=f"{physical/1000:.2f} kHz"
                     elif p["unit"]=="ratio":display=f"{physical*100:.1f}%"
                     else:display=f"{physical:.2f} {p['unit']}"
                     value.configure(text=display)

@@ -5,6 +5,8 @@ on:
       - 'skellforge/factory_signal_plugin.py'
       - 'skellforge/factory_signal_ir.py'
       - 'tests/test_factory_signal_plugin.py'
+      - 'skellforge/factory_signal_design.py'
+      - 'tests/test_signal_design.py'
       - '.github/workflows/forge-signal-plugin.yml'
 concurrency:
   group: forge-signal-plugin-${{ github.event.pull_request.number }}
@@ -23,3 +25,7 @@ jobs:
         env:
           FORGE_SIGNAL_CAPSULE_TEST: '1'
         run: python -m unittest discover -s tests -p test_factory_signal_plugin.py -v
+      - name: Qualify composed natural-language original signal designs
+        env:
+          FORGE_DESIGN_TEST: '1'
+        run: python -m unittest discover -s tests -p test_signal_design.py -v

@@ -42,7 +42,12 @@ elif '--smoke' in sys.argv or '--instant-smoke' in sys.argv:
                 result=export(app.session,p/'instant-vst3.zip')
                 assert result['compiler_required'] is False and result['official_validator']=='passed'
             from skellforge.factory_signal_plugin import SignalSession
-            signal=SignalSession('out = x*p0 + s0*(1-p0); s0 = x*p0 + s0*(1-p0)')
+            from skellforge.factory_signal_design import EXAMPLE,design
+            app.prompt.delete(0,'end');app.prompt.insert(0,EXAMPLE)
+            with patch('skellforge.studio_app.messagebox.askyesno',return_value=True):app.create()
+            app.root.update();signal=app.session
+            assert isinstance(signal,SignalSession) and signal.program[:8]==b'SKSIG002'
+            assert len(app.modules.winfo_children())==1 and signal.spec['source']==design(EXAMPLE).source
             sr=audition(signal,p/'signal-ab',instant=True)
             assert sr['runtime']=='bundled-signal' and sr['difference_rms']>0
             signal.export(p/'signal.zip');assert SignalSession.open(p/'signal.zip').capsule()==signal.capsule()
