@@ -46,3 +46,11 @@ class Visual(unittest.TestCase):
             old=doc;doc,id=add_component(doc,s,kind)
             item=next(v for v in doc['components'] if v['id']==id)
             self.assertTrue(all(item['x']+item['w']<=v['x'] or v['x']+v['w']<=item['x'] or item['y']+item['h']<=v['y'] or v['y']+v['h']<=item['y'] for v in old['components']))
+
+    def test_reserved_controls_not_exposed(self):
+        from skellforge.factory_signal_plugin import SignalSession
+        from skellforge.studio_visual import active_ids
+        s=SignalSession('out=x*p0')
+        self.assertEqual(len(s.values),4)
+        self.assertEqual(active_ids(s),[next(iter(s.values))])
+        self.assertEqual(len(default_layout(s)['components']),1)

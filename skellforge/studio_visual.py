@@ -29,6 +29,11 @@ def catalog_key(session):
             return key
     return None
 
+def active_ids(session):
+    if not isinstance(session,SignalSession):return list(session.values)
+    used={session.program[16+i*12+3] for i in range(session.program[8]) if session.program[16+i*12]==2}
+    return [id for i,id in enumerate(session.values) if i in used]
+
 def labels(session):
     key=catalog_key(session)
     hints=control_hints(session.spec['source']) if isinstance(session,SignalSession) else {}
@@ -62,7 +67,7 @@ def validate_layout(doc,session):
     return copy.deepcopy(doc)
 
 def default_layout(session):
-    named=labels(session);count=len(named);cols=min(4,max(1,count))
+    named={id:name for id,name in labels(session).items() if id in active_ids(session)};count=len(named);cols=min(4,max(1,count))
     w=max(420,cols*116+24);h=max(260,64+((count+cols-1)//cols)*108)
     items=[{'id':'control-'+str(i+1),'kind':'knob','param':id,'text':name[:48],'x':12+(i%cols)*116,
             'y':44+(i//cols)*108,'w':108,'h':100} for i,(id,name) in enumerate(named.items())]
@@ -75,7 +80,9 @@ def add_component(doc,session,kind):
     items=doc['components']
     ids={c['id'] for c in items};i=1
     while 'control-'+str(i) in ids:i+=1
-    param=None if kind=='label' else next(iter(session.values))
+    active=active_ids(session)
+    if kind!='label' and not active:raise ValueError('No used DSP controls in this program')
+    param=None if kind=='label' else active[0]
     w,h=100,96
     # Keep the header clear. Prefer a complete empty grid cell, then
     # extend the canvas rather than placing on top of existing controls.
@@ -168,7 +175,7 @@ class VisualWorkspace:
         shell=tk.Frame(parent,bg=BG);shell.pack(fill='both',expand=True)
         left=tk.Frame(shell,bg=PANEL);left.pack(side='left',fill='y',padx=(0,6))
         app.label(left,'COMPONENTS',color=GREEN,bold=True).pack(anchor='w',padx=8,pady=8)
-        self.list=tk.Listbox(left,bg=PANEL,fg=WHITE,selectbackground='#34512c',relief='flat',exportselection=False,width=18,height=10,highlightthickness=0)
+        self.list=tk.Listbox(left,bg=PANEL,fg=WHITE,selectbackground='#34512c',selectforeground=WHITE,relief='flat',exportselection=False,width=18,height=10,highlightthickness=0)
         self.list.pack(fill='both',expand=True,padx=5)
         self.list.bind('<<ListboxSelect>>',self.list_select)
         for kind in KINDS:app.button(left,'+ '+kind.upper(),lambda k=kind:self.add(k),color=RAISED,fg=WHITE).pack(fill='x',padx=5,pady=3)
@@ -228,7 +235,7 @@ class VisualWorkspace:
     def inspect(self):
         c=self.item()
         for k,e in self.fields.items():self.put(e,c[k] if c else '')
-        self.ids=list(self.session.values) if self.session else []
+        self.ids=active_ids(self.session) if self.session else []
         names=labels(self.session) if self.session else {}
         self.binding['values']=[str(id)+' : '+names[id] for id in self.ids]
         if c and c['param'] in self.ids:
@@ -254,6 +261,7 @@ class VisualWorkspace:
         for c in self.doc['components']:
             x,y=ox+c['x']*s,oy+c['y']*s;a,b=c['w']*s,c['h']*s
             v=self.session.values.get(c['param'],0.)
+            reserved=c['param'] is not None and c['param'] not in active_ids(self.session)
             if c['kind']=='knob':
                 d=min(a,b)*.55;cx=x+a/2;cy=y+b*.43
                 cv.create_oval(cx-d/2,cy-d/2,cx+d/2,cy+d/2,fill=RAISED,outline='#54704f',width=2)
@@ -261,7 +269,7 @@ class VisualWorkspace:
             elif c['kind']=='fader':
                 cx=x+a/2;y0=y+b*.18;y1=y+b*.7;cv.create_line(cx,y0,cx,y1,fill=MUTED,width=2)
                 p=y1-v*(y1-y0);cv.create_rectangle(cx-a*.18,p-3,cx+a*.18,p+3,fill=GREEN,outline='')
-            cv.create_text(x+a/2,y+(b*.5 if c['kind']=='label' else b*.86),text=c['text'],width=max(1,a-4),fill=WHITE,font=('Segoe UI',max(7,min(12,int(10*s)))))
+            cv.create_text(x+a/2,y+(b*.5 if c['kind']=='label' else b*.86),text=c['text']+(' (reserved)' if reserved else ''),width=max(1,a-4),fill=MUTED if reserved else WHITE,font=('Segoe UI',max(7,min(12,int(10*s)))))
             if c['id']==self.selected:cv.create_rectangle(x,y,x+a,y+b,outline=GREEN,width=2,dash=(4,3))
     def down(self,e):
         if not self.guard():return
@@ -303,7 +311,9 @@ class VisualWorkspace:
             if c['kind']!='label':
                 index=self.binding.current()
                 if not 0<=index<len(self.ids):raise ValueError('Select a real DSP parameter')
+                old_label=labels(self.session).get(c['param'])
                 c['param']=self.ids[index];value=float(self.value.get())
+                if c['text']==old_label:c['text']=labels(self.session)[c['param']][:48]
                 if not math.isfinite(value) or not 0<=value<=1:raise ValueError('Value must be 0–1')
             self.commit(doc)
             if value is not None:
@@ -319,7 +329,7 @@ class VisualWorkspace:
 
 class GraphWorkspace:
     def __init__(self,app,parent):
-        self.app=app;self.session=None;self.graph=Graph()
+        self.app=app;self.session=None;self.graph=Graph();self.drag_index=None;self.node_rects=[]
         top=tk.Frame(parent,bg=PANEL);top.pack(fill='x',pady=6)
         app.label(top,'QUALIFIED CATALOG',color=GREEN,bold=True).pack(side='left',padx=8)
         self.catalog=ttk.Combobox(top,values=list(CATALOG),state='readonly',width=13,style='Forge.TCombobox');self.catalog.current(0);self.catalog.pack(side='left',padx=4,pady=6)
@@ -333,10 +343,11 @@ class GraphWorkspace:
             app.button(bar,name,fn,color=RAISED,fg=WHITE).pack(side='left',padx=3)
         app.button(bar,'CREATE PROJECT',self.create).pack(side='right',padx=4)
         body=tk.Frame(parent,bg=BG);body.pack(fill='both',expand=True)
-        self.list=tk.Listbox(body,bg=PANEL,fg=WHITE,selectbackground='#34512c',exportselection=False,width=24,highlightthickness=0)
+        self.list=tk.Listbox(body,bg=PANEL,fg=WHITE,selectbackground='#34512c',selectforeground=WHITE,exportselection=False,width=24,highlightthickness=0)
         self.list.pack(side='left',fill='y',padx=(0,6));self.list.bind('<<ListboxSelect>>',lambda e:self.draw())
         self.canvas=tk.Canvas(body,bg='#101313',highlightthickness=0);self.canvas.pack(fill='both',expand=True)
         self.canvas.bind('<Configure>',lambda e:self.draw())
+        self.canvas.bind('<Button-1>',self.down);self.canvas.bind('<ButtonRelease-1>',self.up)
         self.refresh()
     def sync(self,session):
         if session is not self.session:self.session=session;self.graph=Graph(session);self.refresh()
@@ -351,11 +362,25 @@ class GraphWorkspace:
         cv=self.canvas;cv.delete('all')
         w,h=max(1,cv.winfo_width()),max(1,cv.winfo_height());nodes=['INPUT']+[n['kind'].upper() for n in self.graph.nodes]+['OUTPUT']
         step=min(56,max(20,(h-20)/len(nodes)));boxw=min(250,max(50,w-20));x=w/2;start=(h-step*len(nodes))/2
+        self.node_rects=[]
         for i,n in enumerate(nodes):
             y=start+i*step;selected=self.list.curselection()==(i-1,)
+            if 0<i<len(nodes)-1:self.node_rects.append((x-boxw/2,y,x+boxw/2,y+step-10))
             if i:cv.create_line(x,y-10,x,y,fill=MUTED,arrow='last')
             cv.create_rectangle(x-boxw/2,y,x+boxw/2,y+step-10,fill=RAISED,outline=GREEN if selected else LINE)
             cv.create_text(x,y+(step-10)/2,text=n,fill=GREEN if selected else WHITE,font=('Segoe UI',10,'bold'))
+    def hit(self,e):
+        return next((i for i,(x,y,a,b) in enumerate(self.node_rects) if x<=e.x<=a and y<=e.y<=b),None)
+    def down(self,e):
+        if self.app.busy:return
+        i=self.hit(e);self.drag_index=i
+        if i is not None:self.refresh(i)
+    def up(self,e):
+        i=self.drag_index;self.drag_index=None
+        if self.app.busy or i is None:return
+        j=self.hit(e)
+        if j is not None and i!=j:
+            self.graph.nodes.insert(j,self.graph.nodes.pop(i));self.refresh(j)
     def add(self,kind):
         if self.app.busy:return
         try:self.graph.add(kind);self.refresh(len(self.graph.nodes)-1)

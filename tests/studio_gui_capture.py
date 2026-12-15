@@ -79,7 +79,7 @@ class GUI(unittest.TestCase):
                 self.assertTrue(path.is_file())
                 with patch('skellforge.studio_app.filedialog.askopenfilename',return_value=str(path)),patch('skellforge.studio_app.messagebox.askyesno',return_value=True):
                     app.open_project()
-                app.root.update();self.assertEqual(len(app.visual.doc['components']),5)
+                app.root.update();self.assertEqual(len(app.visual.doc['components']),4)
                 self.assertAlmostEqual(app.session.values[list(app.session.values)[1]],.73)
             from PIL import ImageGrab
             app.root.update_idletasks();app.root.update()
@@ -87,6 +87,11 @@ class GUI(unittest.TestCase):
             app.tabs.select(app.graph_tab);app.root.update()
             g=app.graph;g.add('bell-eq');g.add('compressor');g.add('saturation');g.move(-1)
             self.assertEqual([n['kind'] for n in g.graph.nodes],['bell-eq','saturation','compressor'])
+            app.root.update()
+            def center(rect):return round((rect[0]+rect[2])/2),round((rect[1]+rect[3])/2)
+            x,y=center(g.node_rects[1]);u,v=center(g.node_rects[0])
+            g.canvas.event_generate('<Button-1>',x=x,y=y);g.canvas.event_generate('<ButtonRelease-1>',x=u,y=v)
+            app.root.update();self.assertEqual([n['kind'] for n in g.graph.nodes],['saturation','bell-eq','compressor'])
             app.root.update_idletasks();app.root.update()
             ImageGrab.grab().save(dest.with_name('studio-dsp-graph.png'))
             with patch('skellforge.studio_app.messagebox.askyesno',return_value=True):g.create()
