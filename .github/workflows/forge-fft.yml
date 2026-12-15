@@ -5,6 +5,7 @@ on:
       - 'skellforge/factory_spectral_program.py'
       - 'skellforge/factory_signal_ir.py'
       - 'tests/test_spectral_program.py'
+      - 'tests/test_spectral_cache.py'
       - '.github/workflows/forge-fft.yml'
 concurrency:
   group: forge-fft-${{ github.event.pull_request.number }}
@@ -23,3 +24,7 @@ jobs:
         env:
           FORGE_FFT_TEST: '1'
         run: python -m unittest discover -s tests -p test_spectral_program.py -v
+      - name: Benchmark cached static bin masks and independent magnitude-dependent processing
+        env:
+          FORGE_FFT_CACHE_TEST: '1'
+        run: python -m unittest discover -s tests -p test_spectral_cache.py -v

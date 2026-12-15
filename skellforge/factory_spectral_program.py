@@ -15,7 +15,8 @@ HEADER=struct.Struct('<8sIII4d')
 SIZES=(512,1024,2048)
 def compile_mask(source):
     if not isinstance(source,str) or len(source)>4096:raise ValueError('Invalid mask source')
-    tree=ast.parse(source,mode='exec')
+    try:tree=ast.parse(source,mode='exec')
+    except (SyntaxError,RecursionError) as exc:raise ValueError('Invalid spectral mask expression') from exc
     if len(tree.body)!=1 or not isinstance(tree.body[0],ast.Assign) or len(tree.body[0].targets)!=1 or not isinstance(tree.body[0].targets[0],ast.Name) or tree.body[0].targets[0].id!='out':
         raise ValueError('Expected one mask output equation')
     # f is physical frequency / 100000 Hz, m is coherent amplitude.
@@ -78,13 +79,16 @@ struct Engine{
     unsigned n=0,hop=0,cursor=0,phase=0;
     double rate=0.,amplitude=0.;
     Program mask;
-    std::vector<double> window;
+    std::vector<double> window,gains;
+    bool magnitudeDependent=false,dirty=true;
     std::vector<unsigned> reversal;
     std::vector<Complex> roots;
     std::array<Channel,2> channels;
     void prepare(unsigned size,double sr){
         n=size;hop=n/4;rate=sr;
-        window.resize(n);reversal.resize(n);roots.resize(n/2);
+        window.resize(n);reversal.resize(n);roots.resize(n/2);gains.resize(n/2+1);
+        for(unsigned i=0;i<mask.n;++i)if(mask.code[i].op==3)magnitudeDependent=true;
+        updateGains();
         double sum=0.;
         for(unsigned i=0;i<n;++i){
             window[i]=std::sqrt(.5-.5*std::cos(2.*pi*i/n));sum+=window[i];
@@ -104,14 +108,32 @@ struct Engine{
             }
         }
     }
+    void updateGains()noexcept{
+        if(!dirty||magnitudeDependent)return;
+        for(unsigned k=0;k<=n/2;++k){
+            const double f=(double(k)*rate/n)*.00001;
+            gains[k]=std::clamp(tick(mask,f,0),0.,2.);
+        }
+        dirty=false;
+    }
     void frame(Channel& c)noexcept{
         // cursor points to the oldest input and next output sample.
         for(unsigned i=0;i<n;++i)c.bins[i]={c.input[(cursor+i)%n]*window[i],0.};
         fft(c.bins,false);
+#ifndef FORGE_SPECTRAL_NO_CACHE
+        updateGains();
+#endif
         for(unsigned k=0;k<=n/2;++k){
-            mask.states[0][0]=clean(std::abs(c.bins[k])*amplitude);
-            const double f=(double(k)*rate/n)*.00001;
-            const double gain=std::clamp(tick(mask,f,0),0.,2.);
+            double gain;
+#ifndef FORGE_SPECTRAL_NO_CACHE
+            if(!magnitudeDependent)gain=gains[k];
+            else
+#endif
+            {
+                mask.states[0][0]=clean(std::abs(c.bins[k])*amplitude);
+                const double f=(double(k)*rate/n)*.00001;
+                gain=std::clamp(tick(mask,f,0),0.,2.);
+            }
             c.bins[k]*=gain;
             if(k&&k<n/2)c.bins[n-k]=std::conj(c.bins[k]);
         }
@@ -158,8 +180,8 @@ extern "C" void forge_spectral_destroy(void* h)noexcept{delete static_cast<spect
 extern "C" unsigned forge_spectral_latency(void* h)noexcept{return h?static_cast<spectral::Engine*>(h)->n:0;}
 extern "C" int forge_spectral_set(void* h,unsigned i,double v)noexcept{
     if(!h||i>=4||!std::isfinite(v)||v<0.||v>1.)return 0;
-    auto& m=static_cast<spectral::Engine*>(h)->mask;
-    if(m.params[i]!=v){m.params[i]=v;refresh(m);}return 1;
+    auto& e=*static_cast<spectral::Engine*>(h);auto& m=e.mask;
+    if(m.params[i]!=v){m.params[i]=v;refresh(m);e.dirty=true;}return 1;
 }
 extern "C" int forge_spectral_process32(void* h,const float*const* i,float*const* o,std::size_t n)noexcept{return spectral::process(h,i,o,n);}
 extern "C" int forge_spectral_process64(void* h,const double*const* i,double*const* o,std::size_t n)noexcept{return spectral::process(h,i,o,n);}
@@ -180,18 +202,22 @@ def choose_resolution(render,source,defaults,train,holdout,*,max_latency=2048):
     def score(size,fixtures):
         errors=[]
         for rate,x,target in fixtures:
-            if len(x)!=len(target) or not x or len(x)>192000:raise ValueError('Invalid target fixture')
+            if len(x)!=len(target) or not len(x) or len(x)>192000 or not math.isfinite(rate) or not 8000<=rate<=192000:raise ValueError('Invalid target fixture')
+            if not all(math.isfinite(v) and abs(v)<=32 for seq in (x,target) for v in seq):raise ValueError('Invalid target samples')
             y=render(capsule(source,defaults,size),rate,list(x)+[0.]*size)
             if len(y)!=len(x)+size or not all(math.isfinite(v) for v in y):raise ValueError('Invalid native render')
             errors.append(math.sqrt(sum((a-b)**2 for a,b in zip(y[size:],target))/max(1e-30,sum(v*v for v in target))))
         return max(errors)
     train,holdout=tuple(train),tuple(holdout)
+    if not 1<=len(train)<=8 or not 1<=len(holdout)<=8:raise ValueError('Use one to eight fixtures per split')
     if not train or not holdout:raise ValueError('Training and holdout required')
     sizes=[n for n in SIZES if n<=max_latency]
     if not sizes:raise ValueError('Latency budget too small')
     rows=[{'size':n,'train_relative_rms':score(n,train)} for n in sizes]
     best=min(rows,key=lambda r:(r['train_relative_rms'],r['size']))
     candidate=best['size'];test=score(candidate,holdout);baseline=score(sizes[0],holdout)
-    return {'training':rows,'selected_size':candidate,'holdout_relative_rms':test,'baseline_holdout_relative_rms':baseline,
-            'promoted':candidate!=sizes[0] and test<baseline*.95,'latency_samples':candidate,
+    promoted=candidate!=sizes[0] and test<baseline*.95
+    accepted=candidate if promoted else sizes[0]
+    return {'training':rows,'selected_size':candidate,'accepted_size':accepted,'holdout_relative_rms':test,'baseline_holdout_relative_rms':baseline,
+            'promoted':promoted,'latency_samples':accepted,
             'listening_verified':False,'release_qualified':False}
