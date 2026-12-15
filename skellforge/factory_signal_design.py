@@ -29,7 +29,7 @@ def design(prompt):
     text=re.sub(r'^(?:create|build|design|make)\s+(?:me\s+)?(?:an?\s+)?(?:original\s+)?(?:effect\s+(?:that|to)\s+)?','',text)
     parts=re.split(r'\s+then\s+|\s*;\s*',text)
     if not 1<=len(parts)<=4:raise ValueError('Use one to four stages separated by "then"')
-    defaults=[];controls=[];states=[];stages=[]
+    defaults=[];controls=[];states=[];stages=[];locals_=[]
     def param(label,value,low,high,unit,scale=1.):
         if not math.isfinite(value) or not low<=value<=high:raise ValueError(f'{label} must be {low:g}–{high:g} {unit}')
         if len(defaults)>=4:raise ValueError('Signal design supports at most four adjustable parameters')
@@ -38,6 +38,9 @@ def design(prompt):
     def state(expr):
         if len(states)>=4:raise ValueError('Signal design supports at most four state registers')
         index=len(states);states.append(expr(index));return states[-1]
+    def local(expr):
+        if len(locals_)>=16:raise ValueError('Signal design exceeds local budget')
+        name='t'+str(len(locals_));locals_.append(name+' = '+expr);return name
     current='x'
     for i,part in enumerate(parts):
         if m:=re.fullmatch(r'(smooth over|lowpass at|highpass at|remove slow movement over) '+NUM+r' ms',part):
@@ -47,9 +50,30 @@ def design(prompt):
             filtered=state(lambda j:f'({x}*(1-{c})+s{j}*{c})')
             current=f'({x}-{filtered})' if high else filtered
             stages.append('high-pass' if high else 'low-pass')
+        elif m:=re.fullmatch(r'(lowpass|highpass|bandpass) at '+NUM+r' hz with q '+NUM,part):
+            mode=m[1]
+            f=param('Frequency',float(m[2]),100.,8000.,'Hz',.001)
+            q=param('Resonance',float(m[3]),.5,4.,'x')
+            if len(states)>2:raise ValueError('Resonant filter needs two state registers')
+            i,j=len(states),len(states)+1
+            g=local(f'tanpi(dt*{f}*10*10*10)')
+            k=local(f'1/{q}')
+            a1=local(f'1/(1+{g}*({g}+{k}))')
+            a2=local(f'{g}*{a1}')
+            a3=local(f'{g}*{a2}')
+            x=local(current)
+            v3=local(f'{x}-s{j}')
+            v1=local(f'{a1}*s{i}+{a2}*{v3}')
+            v2=local(f's{j}+{a2}*s{i}+{a3}*{v3}')
+            states.extend((f'2*{v1}-s{i}',f'2*{v2}-s{j}'))
+            current=v2 if mode=='lowpass' else v1 if mode=='bandpass' else f'({x}-{k}*{v1}-{v2})'
+            stages.append('resonant '+mode)
         elif m:=re.fullmatch(r'(?:soft clip|softclip|saturate) with drive '+NUM+r'(?:x)?',part):
             gain=param('Drive',float(m[1]),1.,8.,'x')
             current=f'(tanh({current}*{gain})/tanh({gain}))';stages.append('normalized soft clip')
+        elif m:=re.fullmatch(r'cubic delay by '+NUM+r' ms',part):
+            delay=param('Delay',float(m[1]),1.,250.,'ms',.001)
+            current=f'delay_cubic({current},{delay})';stages.append('cubic fractional delay')
         elif m:=re.fullmatch(r'delay by '+NUM+r' ms',part):
             delay=param('Delay',float(m[1]),1.,250.,'ms',.001)
             current=f'delay({current},{delay})';stages.append('fractional delay')
@@ -77,7 +101,7 @@ def design(prompt):
     # VST3 identity. The native editor still uses stable P0…P3 labels.
     labels=tuple(controls)
     hints='; '.join(f'P{i}={label} ({lo:g}..{hi:g} {unit})' for i,(label,lo,hi,unit) in enumerate(labels))
-    source='; '.join(['out = '+current]+[f's{i} = {expr}' for i,expr in enumerate(states)])+'\n# Forge request: Design: '+text+'\n# Forge design: '+hints
+    source='; '.join(locals_+['out = '+current]+[f's{i} = {expr}' for i,expr in enumerate(states)])+'\n# Forge request: Design: '+text+'\n# Forge design: '+hints
     compile_signal(source) # exact same limit as native capsule
     return Design(source,tuple(defaults+[0.]*(4-len(defaults))),labels,tuple(stages))
 
@@ -87,10 +111,10 @@ def control_hints(source):
     if not line or len(line)>256:return {}
     result={}
     for part in line.split('; '):
-        m=re.fullmatch(r'P([0-3])=([A-Za-z ]{1,20}) \(([0-9.]+)\.\.([0-9.]+) (ms|x|%|linear)\)',part)
+        m=re.fullmatch(r'P([0-3])=([A-Za-z ]{1,20}) \(([0-9.]+)\.\.([0-9.]+) (ms|x|%|linear|Hz)\)',part)
         if not m:return {}
         try:lo,hi=float(m[3]),float(m[4])
         except ValueError:return {}
-        if not 0<=lo<hi<=250:return {}
+        if not 0<=lo<hi<=(8000 if m[5]=='Hz' else 250):return {}
         result[int(m[1])]=(m[2],lo,hi,m[5])
     return result

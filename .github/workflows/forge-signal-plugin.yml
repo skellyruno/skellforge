@@ -8,6 +8,7 @@ on:
       - 'skellforge/factory_signal_design.py'
       - 'tests/test_signal_design.py'
       - 'tests/test_signal_delay.py'
+      - 'tests/test_signal_spectral.py'
       - '.github/workflows/forge-signal-plugin.yml'
 concurrency:
   group: forge-signal-plugin-${{ github.event.pull_request.number }}
@@ -34,3 +35,7 @@ jobs:
         env:
           FORGE_DELAY_TEST: '1'
         run: python -m unittest discover -s tests -p test_signal_delay.py -v
+      - name: Qualify original resonant filters and cubic delay
+        env:
+          FORGE_SPECTRAL_TEST: '1'
+        run: python -m unittest discover -s tests -p test_signal_spectral.py -v

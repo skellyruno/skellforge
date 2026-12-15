@@ -80,7 +80,7 @@ def export(session,dest):
     m,spec,pack=graph_contract(session)
     signal=pack[:8]==b'SKFGSG01'
     if signal and km['abi']!='SKFGPK01+SKFGSG01':raise ValueError('Installed native kit does not support signal programs')
-    if signal and session.program[:8]==b'SKSIG003' and km.get('signal_ir_max',2)<3:raise ValueError('Install a native kit supporting signal delay instructions')
+    if signal and int(session.program[5:8])>km.get('signal_ir_max',2):raise ValueError('Install a native kit supporting this signal instruction version')
     name='Skell Forge '+session.spec['product_uuid'].replace('-','')[:12].upper()+(' Signal DEV' if signal else ' Instant DEV')
     dest=Path(dest).resolve()
     if dest.exists():raise FileExistsError(dest)
