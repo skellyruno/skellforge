@@ -14,6 +14,15 @@ from skellforge.factory_signal_ir import reference
 class Event(c.Structure):
     _fields_=[('offset',c.c_uint32),('id',c.c_uint32),('value',c.c_double)]
 class Contracts(unittest.TestCase):
+    def test_stereo_reference(self):
+        from skellforge.factory_stereo_dynamics import session,oracle,DEFAULTS
+        s=session();self.assertEqual(s.program[:8],b'SKSIG005')
+        a,b=[.7]*1200,[.07]*1200
+        expected=oracle(a,b,DEFAULTS,48000)
+        for x,peer,want in ((a,b,expected[0]),(b,a,expected[1])):
+            actual=reference(s.program,x,DEFAULTS,peer_samples=peer)
+            self.assertLess(max(abs(u-v) for u,v in zip(actual,want)),1e-10)
+
     def test_identity_and_capsule(self):
         s=SignalSession('out = x*p0 + s0*(1-p0); s0 = x*p0 + s0*(1-p0)')
         id=next(iter(s.values));s.set(id,.25)
@@ -79,3 +88,51 @@ class Compiled(unittest.TestCase):
                             cases+=1
                         finally:d.forge_signal_capsule_destroy(a);d.forge_signal_capsule_destroy(b)
         print('PASS original equation plugin capsule:',cases,'native automation and split-block cases',flush=True)
+        # Versioned stereo opcode: native stereo-linked compressor with
+        # independent analytical oracle, distinct channels and automation.
+        from skellforge.factory_stereo_dynamics import session,oracle,DEFAULTS
+        stereo=session();blob=stereo.capsule()
+        self.assertEqual(stereo.program[:8],b'SKSIG005')
+        ids=list(stereo.values)
+        def load_stereo(rate,n):
+            return d.forge_signal_capsule_create(rate,n,blob,len(blob))
+        # Reject a new opcode disguised as old bytecode, even with valid CRCs.
+        corrupt=bytearray(blob);corrupt[176:184]=b'SKSIG004'
+        plen=len(stereo.program)
+        struct.pack_into('<I',corrupt,176+plen-4,zlib.crc32(corrupt[176:176+plen-4])&0xffffffff)
+        struct.pack_into('<I',corrupt,len(corrupt)-4,zlib.crc32(corrupt[:-4])&0xffffffff)
+        self.assertFalse(d.forge_signal_capsule_create(48000,256,bytes(corrupt),len(corrupt)))
+        maximum=0.;stereo_cases=0
+        for rate in (44100,48000,96000,192000):
+            n=int(.14*rate)
+            x=[.7*math.sin(i*.071) if i<n//2 else .05*math.sin(i*.12) for i in range(n)]
+            y=[.06*math.cos(i*.13) if i<n//2 else .6*math.cos(i*.11) for i in range(n)]
+            x[3]=float('nan');y[17]=float('inf')
+            changes={n//3:((0,.1),(1,.9)),2*n//3:((0,.8),(1,.2))}
+            for bits,T in ((32,c.c_float),(64,c.c_double)):
+                P=c.POINTER(T);fn=getattr(d,'forge_signal_capsule_process'+str(bits))
+                fn.argtypes=[c.c_void_p,c.POINTER(P),c.POINTER(P),c.c_size_t,c.POINTER(Event),c.c_uint];fn.restype=c.c_int
+                a=(T*n)(*x);b=(T*n)(*y)
+                expected=oracle(list(a),list(b),DEFAULTS,rate,changes)
+                rendered=[]
+                for block in (17,256):
+                    h=load_stereo(rate,block);self.assertTrue(h)
+                    u,v=(T*n)(),(T*n)()
+                    try:
+                        for start in range(0,n,block):
+                            end=min(start+block,n)
+                            events=[Event(k-start,ids[j],value) for k,items in sorted(changes.items()) if start<=k<end for j,value in items]
+                            buf=(Event*len(events))(*events)
+                            ptr=lambda z:c.cast(c.byref(z,start*c.sizeof(T)),P)
+                            self.assertEqual(fn(h,(P*2)(ptr(a),ptr(b)),(P*2)(ptr(u),ptr(v)),end-start,buf,len(events)),1)
+                        error=max(abs(w-z) for actual,ref in zip((u,v),expected) for w,z in zip(actual,ref))
+                        maximum=max(maximum,error)
+                        self.assertLess(error,2e-6 if bits==32 else 1e-10)
+                        for i in range(n):
+                            if math.isfinite(a[i]) and math.isfinite(b[i]) and abs(a[i])>.01 and abs(b[i])>.01:
+                                self.assertAlmostEqual(u[i]/a[i],v[i]/b[i],delta=2e-6)
+                        rendered.append(bytes(u)+bytes(v));stereo_cases+=1
+                    finally:d.forge_signal_capsule_destroy(h)
+                self.assertEqual(*rendered)
+        print('PASS stereo linked dynamics',stereo_cases,'native cases; max reference discrepancy',maximum,flush=True)
+

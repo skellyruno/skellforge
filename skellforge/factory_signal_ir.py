@@ -10,7 +10,7 @@ import re
 import struct
 import zlib
 
-OPS=('const','input','param','state','add','sub','mul','div','neg','abs','min','max','tanh','sqrt','dt','exp','delay','sin','tanpi','delay_cubic')
+OPS=('const','input','param','state','add','sub','mul','div','neg','abs','min','max','tanh','sqrt','dt','exp','delay','sin','tanpi','delay_cubic','stereo_peak','log')
 LIMIT=96
 RECORD=struct.Struct('<BBBBd')
 HEADER=struct.Struct('<8sBB4B2x')
@@ -30,6 +30,7 @@ def evaluate(op,a,b=0.):
     elif op=='sqrt':v=math.sqrt(max(0.,a))
     elif op=='exp':v=math.exp(a)
     elif op=='sin':v=math.sin(a)
+    elif op=='log':v=math.log(max(1e-12,a))
     elif op=='tanpi':v=math.tan(math.pi*max(0.,min(.4,a)))
     else:raise ValueError('Unknown operation')
     return clean(v)
@@ -58,6 +59,7 @@ class Compiler:
             if node.id in self.locals:return self.locals[node.id]
             if node.id=='x':return self.add('input')
             if node.id=='dt':return self.add('dt')
+            if node.id=='stereo_peak':return self.add('stereo_peak')
             if re.fullmatch('[ps][0-3]',node.id):
                 return self.add('param' if node.id[0]=='p' else 'state',slot=int(node.id[1]))
         if isinstance(node,ast.BinOp):
@@ -66,7 +68,7 @@ class Compiler:
         if isinstance(node,ast.UnaryOp) and isinstance(node.op,ast.USub):return self.add('neg',child(node.operand))
         if isinstance(node,ast.Call) and isinstance(node.func,ast.Name) and not node.keywords:
             name=node.func.id
-            if name in ('abs','tanh','sqrt','exp','sin','tanpi') and len(node.args)==1:return self.add(name,child(node.args[0]))
+            if name in ('abs','tanh','sqrt','exp','sin','tanpi','log') and len(node.args)==1:return self.add(name,child(node.args[0]))
             if name in ('min','max','delay','delay_cubic') and len(node.args)==2:return self.add(name,child(node.args[0]),child(node.args[1]))
         raise ValueError('Unsupported signal expression: '+type(node).__name__)
 
@@ -92,23 +94,23 @@ def compile_signal(text,*,optimize=True):
         def visit(i):
             if i in reachable:return
             reachable.add(i);op,a,b,_,_=c.code[i]
-            if op>=4 and op!=14:visit(a)
+            if op>=4 and op not in (14,20):visit(a)
             if OPS[op] in ('add','sub','mul','div','min','max','delay','delay_cubic'):visit(b)
         for i in outputs.values():visit(i)
         remap={old:new for new,old in enumerate(sorted(reachable))}
         code=[]
         for i in sorted(reachable):
             op,a,b,slot,imm=c.code[i]
-            code.append((op,remap[a] if op>=4 and op!=14 else 0,remap[b] if OPS[op] in ('add','sub','mul','div','min','max','delay','delay_cubic') else 0,slot,imm))
+            code.append((op,remap[a] if op>=4 and op not in (14,20) else 0,remap[b] if OPS[op] in ('add','sub','mul','div','min','max','delay','delay_cubic') else 0,slot,imm))
         outputs={k:remap[v] for k,v in outputs.items()}
     else:code=c.code
     delays=sum(r[0] in (16,19) for r in code)
     if delays>4:raise ValueError('Signal program supports at most four delay lines')
-    magic=b'SKSIG004' if any(r[0]>=17 for r in code) else b'SKSIG003' if delays else b'SKSIG002' if any(r[0]>=14 for r in code) else b'SKSIG001'
+    magic=b'SKSIG005' if any(r[0]>=20 for r in code) else b'SKSIG004' if any(r[0]>=17 for r in code) else b'SKSIG003' if delays else b'SKSIG002' if any(r[0]>=14 for r in code) else b'SKSIG001'
     data=HEADER.pack(magic,len(code),outputs['out'],*(outputs.get('s'+str(i),NO) for i in range(4)))+b''.join(RECORD.pack(*r) for r in code)
     return data+struct.pack('<I',zlib.crc32(data)&0xffffffff)
 
-def reference(program,samples,params=(0.,0.,0.,0.),*,rate=48000.):
+def reference(program,samples,params=(0.,0.,0.,0.),*,rate=48000.,peer_samples=None):
     """Independent scalar interpreter for regression, not the production runtime."""
     if not math.isfinite(rate) or not 8000<=rate<=192000:raise ValueError('Invalid signal rate')
     _,n,out,*updates=HEADER.unpack_from(program)
@@ -116,7 +118,10 @@ def reference(program,samples,params=(0.,0.,0.,0.),*,rate=48000.):
     state=[0.]*4;result=[]
     # Independent reference uses linear history instead of a ring buffer.
     histories={i:[] for i,r in enumerate(records) if r[0] in (16,19)}
-    for x in samples:
+    if peer_samples is None:peer_samples=samples
+    samples,peer_samples=tuple(samples),tuple(peer_samples)
+    if len(samples)!=len(peer_samples):raise ValueError('Stereo reference lengths differ')
+    for x,peer in zip(samples,peer_samples):
         values=[]
         for i,(op,a,b,slot,imm) in enumerate(records):
             if op==0:v=imm
@@ -124,6 +129,7 @@ def reference(program,samples,params=(0.,0.,0.,0.),*,rate=48000.):
             elif op==2:v=clean(params[slot])
             elif op==3:v=state[slot]
             elif op==14:v=1./rate
+            elif op==20:v=max(abs(clean(x)),abs(clean(peer)))
             elif op in (16,19):
                 history=histories[i];lag=min(.25*rate,max(2. if op==19 else 1.,values[b]/(1./rate)))
                 whole=int(lag);fraction=lag-whole
@@ -210,7 +216,8 @@ struct Program{
     std::array<unsigned,4> updates{};
     std::array<double,4> params{};
     std::array<std::array<double,4>,2> states{};
-    double dt=1./48000.;
+    double dt=1./48000.,framePeak=0.;
+    bool usesStereoPeak=false;
     std::array<double,limit> registers{};
     std::array<bool,limit> invariant{};
     std::array<unsigned,limit> dynamic{};
@@ -226,19 +233,20 @@ std::uint32_t u32(const unsigned char* p)noexcept{return std::uint32_t(p[0])|(st
 double f64(const unsigned char* p)noexcept{std::uint64_t b=0;for(unsigned i=0;i<8;++i)b|=std::uint64_t(p[i])<<(8*i);double x;std::memcpy(&x,&b,8);return x;}
 bool binary(unsigned op)noexcept{return (op>=4&&op<=7)||op==10||op==11||op==16||op==19;}
 bool decode(Program& p,const unsigned char* data,std::size_t bytes)noexcept{
-    if(!data||bytes<32||bytes>16+12*limit+4||(std::memcmp(data,"SKSIG001",8)!=0&&std::memcmp(data,"SKSIG002",8)!=0&&std::memcmp(data,"SKSIG003",8)!=0&&std::memcmp(data,"SKSIG004",8)!=0)||crc(data,bytes-4)!=u32(data+bytes-4))return false;
-    const unsigned maxOp=std::memcmp(data,"SKSIG004",8)==0?19u:std::memcmp(data,"SKSIG003",8)==0?16u:std::memcmp(data,"SKSIG002",8)==0?15u:13u;
+    if(!data||bytes<32||bytes>16+12*limit+4||(std::memcmp(data,"SKSIG001",8)!=0&&std::memcmp(data,"SKSIG002",8)!=0&&std::memcmp(data,"SKSIG003",8)!=0&&std::memcmp(data,"SKSIG004",8)!=0&&std::memcmp(data,"SKSIG005",8)!=0)||crc(data,bytes-4)!=u32(data+bytes-4))return false;
+    const unsigned maxOp=std::memcmp(data,"SKSIG005",8)==0?21u:std::memcmp(data,"SKSIG004",8)==0?19u:std::memcmp(data,"SKSIG003",8)==0?16u:std::memcmp(data,"SKSIG002",8)==0?15u:13u;
     p.n=data[8];p.out=data[9];if(!p.n||p.n>limit||p.out>=p.n||bytes!=16+12*p.n+4||data[14]||data[15])return false;
     for(unsigned i=0;i<4;++i){p.updates[i]=data[10+i];if(p.updates[i]!=no&&p.updates[i]>=p.n)return false;}
     for(unsigned i=0;i<p.n;++i){
         const auto* q=data+16+12*i;Op v{q[0],q[1],q[2],q[3],f64(q+4)};
         if(v.op>maxOp||!std::isfinite(v.imm))return false;
         if(v.op==0){if(v.a||v.b||v.slot||v.imm!=clean(v.imm))return false;}
-        else if(v.op<=3||v.op==14){if(v.a||v.b||v.imm!=0.||v.slot>3||((v.op==1||v.op==14)&&v.slot))return false;}
+        else if(v.op<=3||v.op==14||v.op==20){if(v.a||v.b||v.imm!=0.||v.slot>3||((v.op==1||v.op==14||v.op==20)&&v.slot))return false;}
         else if(v.a>=i||v.slot||v.imm!=0.||(binary(v.op)?v.b>=i:v.b!=0))return false;
         if(v.op==16||v.op==19){if(p.delayCount>=p.delays.size())return false;p.delayIndex[i]=p.delayCount++;}
+        if(v.op==20)p.usesStereoPeak=true;
         p.code[i]=v;
-        p.invariant[i]=v.op==0||v.op==2||v.op==14||(v.op>=4&&v.op!=14&&v.op!=16&&v.op!=19&&p.invariant[v.a]&&(!binary(v.op)||p.invariant[v.b]));
+        p.invariant[i]=v.op==0||v.op==2||v.op==14||(v.op>=4&&v.op!=14&&v.op!=16&&v.op!=19&&v.op!=20&&p.invariant[v.a]&&(!binary(v.op)||p.invariant[v.b]));
         if(!p.invariant[i])p.dynamic[p.dynamicCount++]=i;
     }
     return true;
@@ -259,6 +267,8 @@ double instruction(Program& p,unsigned i,double x,unsigned channel)noexcept{
         case 17:z=std::sin(v[r.a]);break;
         case 18:z=std::tan(3.14159265358979323846*std::clamp(v[r.a],0.,.4));break;
         case 19:z=p.delays[p.delayIndex[i]].tick(v[r.a],v[r.b],p.dt,channel,true);break;
+        case 20:z=p.framePeak;break;
+        case 21:z=std::log(std::max(1e-12,v[r.a]));break;
     }
     return clean(z);
 }
@@ -285,7 +295,7 @@ template<class T> int process(void* handle,const T*const* in,T*const* out,std::s
     if(!frames)return 1;
     if(!in||!out||!in[0]||!in[1]||!out[0]||!out[1]||out[0]==out[1]||out[0]==in[1]||out[1]==in[0])return 0;
     auto& p=*static_cast<Program*>(handle);
-    for(std::size_t i=0;i<frames;++i){const auto l=in[0][i],r=in[1][i];out[0][i]=static_cast<T>(tick(p,l,0));out[1][i]=static_cast<T>(tick(p,r,1));}
+    for(std::size_t i=0;i<frames;++i){const auto l=in[0][i],r=in[1][i];if(p.usesStereoPeak)p.framePeak=std::max(std::abs(clean(l)),std::abs(clean(r)));out[0][i]=static_cast<T>(tick(p,l,0));out[1][i]=static_cast<T>(tick(p,r,1));}
     return 1;
 }
 }
