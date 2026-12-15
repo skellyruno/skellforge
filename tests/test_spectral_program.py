@@ -7,7 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from skellforge.factory_spectral_program import capsule,design_spectral,emit,choose_resolution
+from skellforge.factory_spectral_program import capsule,design_spectral,emit,choose_resolution,design_spectral_intent,optimize_spectral_intent
 
 class Contracts(unittest.TestCase):
     def test_design(self):
@@ -16,6 +16,48 @@ class Contracts(unittest.TestCase):
         for s in ('out=delay(f,.1)','s0=f;out=s0','out=dt','out=x','out=__import__("os")'):
             with self.assertRaises(ValueError):capsule(s)
         with self.assertRaises(ValueError):capsule('out=1',size=4096)
+
+
+    def test_composed_intents(self):
+        a=design_spectral('clean up muddy vocals and strongly tame harsh highs')
+        b=design_spectral('strongly tame harsh highs and clean up muddy vocals')
+        self.assertEqual(a['source'],b['source'])
+        self.assertEqual(a['defaults'],(.5,.75,0.,1.))
+        self.assertEqual(a['labels'],('Mud reduction dB','Harshness reduction dB','Reserved','Wet'))
+        self.assertEqual(capsule(a['source'],a['defaults']),capsule(b['source'],b['defaults']))
+        dynamic=design_spectral('gently remove rumble, reduce sibilance and suppress quiet bins')
+        self.assertEqual(dynamic['goals'],('rumble','sibilance','quiet'))
+        self.assertEqual(capsule(dynamic['source'],dynamic['defaults'])[:8],b'SKFSP001')
+        for text in ('remove rumble and reduce rumble','remove rumble and add reverb',
+                     'remove rumble and','remove rumble, reduce muddiness, tame harshness and reduce sibilance',
+                     'make this sound amazing','remove rumble; import os'):
+            with self.subTest(text=text),self.assertRaises(ValueError):
+                design_spectral(text)
+
+    def test_optimizer_policy(self):
+        train=[(48000,[1.]*16,[.25]*16)]
+        holdout=[(44100,[.5]*16,[.5]*16)]
+        calls=[]
+        def render(blob,rate,x):
+            import struct
+            size=struct.unpack_from('<I',blob,8)[0]
+            strength=struct.unpack_from('<d',blob,20)[0]
+            calls.append((rate,size,strength))
+            return [0.]*size+[strength*v if rate==48000 else (1. if strength==.5 else .1)*v
+                              for v in x[:-size]]
+        report=optimize_spectral_intent(render,'reduce muddiness',train,holdout,max_latency_ms=25)
+        self.assertEqual(report['candidate_count'],6)
+        self.assertEqual(report['selected_defaults'][0],.25)
+        self.assertEqual(report['accepted_defaults'][0],.5)
+        self.assertEqual(report['accepted_size'],512)
+        self.assertFalse(report['promoted'])
+        self.assertEqual(sum(rate==44100 for rate,_,_ in calls),2)
+        self.assertTrue(all(size<=1024 for _,size,_ in calls))
+        for bad in (0,float('nan'),True,5):
+            with self.assertRaises(ValueError):
+                optimize_spectral_intent(render,'reduce muddiness',train,holdout,max_latency_ms=bad)
+        with self.assertRaises(ValueError):
+            optimize_spectral_intent(render,'reduce muddiness',train,train,max_latency_ms=25)
 
 @unittest.skipUnless(os.environ.get('FORGE_FFT_TEST'),'Dedicated native FFT qualification')
 class Native(unittest.TestCase):
@@ -78,3 +120,38 @@ class Native(unittest.TestCase):
         report=choose_resolution(render,q['source'],q['defaults'],[fixture(48000,2880,3180,.1)],[fixture(44100,2850,3220,.7)])
         self.assertTrue(report['promoted'])
         print('PASS FFT reconstruction',cases,'cases; max error',worst,'low/high gain',low,high,'resolution selection',report,flush=True)
+
+        # Native evaluation of a composed plain-language design. Independent
+        # tone targets specify unequal attenuation, rather than render a candidate.
+        def composed_fixture(rate,phase):
+            x=[];target=[]
+            for i in range(12000):
+                env=min(1.,i/1024,(11999-i)/1024)
+                mud=.2*math.sin(2*math.pi*300*i/rate+phase)*env
+                harsh=.18*math.sin(2*math.pi*4000*i/rate+.3)*env
+                mid=.15*math.sin(2*math.pi*1000*i/rate+.7)*env
+                x.append(mud+harsh+mid)
+                target.append(mud*10**(-6/20)+harsh*10**(-18/20)+mid)
+            return rate,x,target
+        intent='clean up muddy vocals and tame harsh highs'
+        report=optimize_spectral_intent(render,intent,[composed_fixture(48000,.1)],
+                                         [composed_fixture(44100,.9)],max_latency_ms=25)
+        self.assertEqual(report['candidate_count'],18)
+        self.assertTrue(report['promoted'])
+        self.assertLess(report['accepted_holdout_error'],report['baseline_holdout_error']*.95)
+        self.assertLessEqual(report['worst_case_latency_ms'],25)
+        self.assertFalse(report['release_qualified'])
+        print('PASS composed native spectral optimization',
+              {k:v for k,v in report.items() if k not in ('design','training')},flush=True)
+        # A magnitude-dependent composed program must also execute natively.
+        mixed=design_spectral_intent('remove rumble and gently suppress quiet bins')
+        for rate in (44100,96000):
+            for bits in (32,64):
+                z=[.1*math.sin(2*math.pi*1000*i/rate) for i in range(5000)]
+                p=capsule(mixed['source'],mixed['defaults'],512)
+                a=render(p,rate,z+[0.]*512,bits,17)
+                b=render(p,rate,z+[0.]*512,bits,256)
+                self.assertEqual(a,b)
+                self.assertTrue(all(math.isfinite(v) for v in a))
+                self.assertGreater(sum(v*v for v in a),0)
+        print('PASS composed magnitude-dependent native block parity: 4 cases',flush=True)

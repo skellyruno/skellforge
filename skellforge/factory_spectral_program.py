@@ -58,13 +58,136 @@ def design_spectral(prompt):
         labels=('Cutoff Hz','Transition Hz','Reduction dB','Wet')
     else:
         m=re.fullmatch(r'(?:reduce|attenuate) quiet spectral bins below '+NUMBER+r' amplitude by '+NUMBER+r' db',text)
-        if not m:raise ValueError('Unsupported spectral design. Try reduce frequencies above 3000 Hz by 24 dB with 500 Hz transition')
+        if not m:return design_spectral_intent(prompt)
         threshold,db=map(float,m.groups())
         if not .0001<=threshold<=.1 or not 0<=db<=48:raise ValueError('Threshold or reduction out of range')
         source='out = 1-p3*min(1,max(0,((.0001+.0999*p0)-m)/(.0001+.0999*p0)))*(1-exp(-5.52620422318571*p2))'
         defaults=((threshold-.0001)/.0999,0.,db/48,1.)
         labels=('Threshold','Reserved','Reduction dB','Wet')
     return {'source':source,'defaults':defaults,'labels':labels,'prompt':prompt}
+
+
+# Independent intent clauses compile into one bounded, adjustable spectral
+# program. This is an explicit offline vocabulary, not unrestricted NLP.
+_INTENTS = {
+    'rumble': (('remove rumble','reduce rumble','cut rumble','clean up low end'),
+               'min(1,max(0,(.0014-f)/.0008))','Rumble reduction dB'),
+    'mud': (('reduce muddiness','remove mud','clean up muddy vocals','reduce muddy lows'),
+            'max(0,1-abs(f-.003)/.0022)','Mud reduction dB'),
+    'harsh': (('tame harshness','tame harsh highs','reduce harshness','soften harsh highs'),
+              'max(0,1-abs(f-.04)/.025)','Harshness reduction dB'),
+    'sibilance': (('reduce sibilance','tame sibilance','de-ess vocals','soften s sounds'),
+                  'max(0,1-abs(f-.075)/.035)','Sibilance reduction dB'),
+    'quiet': (('reduce quiet spectral bins','reduce background noise','suppress quiet bins'),
+              'min(1,max(0,(.015-m)/.015))','Quiet-bin reduction dB'),
+}
+
+def design_spectral_intent(prompt):
+    """Translate one to three supported sound goals into a single mask.
+
+    Strength controls span 0..24 dB; goal frequencies are documented defaults,
+    not automatically inferred from a recording. The final control is wet mix.
+    """
+    if not isinstance(prompt,str) or not 1<=len(prompt)<=512:
+        raise ValueError('Invalid spectral intent')
+    text=re.sub(r'\s+',' ',prompt.strip().lower())
+    text=re.sub(r'^spectral:\s*','',text)
+    clauses=re.split(r'\s*,\s*(?:and\s+)?|\s+and\s+',text.rstrip('.'))
+    if not 1<=len(clauses)<=3:
+        raise ValueError('Use one to three distinct supported sound goals')
+    found={}
+    for clause in clauses:
+        strength=.5
+        for modifier,value in (('gently ',.25),('strongly ',.75)):
+            if clause.startswith(modifier):
+                strength=value;clause=clause[len(modifier):];break
+        key=next((key for key,(aliases,_,_) in _INTENTS.items() if clause in aliases),None)
+        if key is None or key in found:
+            raise ValueError('Unsupported or repeated spectral goal: '+clause)
+        found[key]=strength
+    # Canonical order ensures equivalent descriptions create identical programs.
+    goals=tuple(key for key in _INTENTS if key in found)
+    terms=[];defaults=[0.]*3+[1.];labels=['Reserved']*3+['Wet']
+    for i,key in enumerate(goals):
+        _,shape,label=_INTENTS[key]
+        # 24 dB maximum attenuation per goal, with continuous wet interpolation.
+        terms.append(f'(1-({shape})*(1-exp(-2.763102111592855*p{i})))')
+        defaults[i]=found[key];labels[i]=label
+    source='out = 1-p3*(1-'+'*'.join(terms)+')'
+    compile_mask(source)  # Fail closed if the generated program exceeds the IR.
+    return {'source':source,'defaults':tuple(defaults),'labels':tuple(labels),
+            'prompt':prompt,'goals':goals,'active_parameters':tuple(range(len(goals)))}
+
+def optimize_spectral_intent(render,prompt,train,holdout,*,max_latency_ms,baseline_size=512):
+    """Bounded native-render search; never use held-out audio to choose a winner.
+
+    Each fixture is (sample_rate, input_samples, independent_target_samples).
+    Only one selected configuration is compared with the original design on
+    holdout. Returned acceptance is experimental, not a production promotion.
+    """
+    from itertools import product
+    if type(max_latency_ms) not in (float,int) or not math.isfinite(max_latency_ms) or max_latency_ms<=0:
+        raise ValueError('A finite positive latency budget in milliseconds is required')
+    if type(baseline_size)!=int or baseline_size not in SIZES:
+        raise ValueError('Unsupported baseline FFT size')
+    design=design_spectral_intent(prompt)
+    def fixtures(items):
+        items=tuple(items)
+        if not 1<=len(items)<=4:raise ValueError('Use one to four fixtures per split')
+        checked=[]
+        for rate,x,target in items:
+            if not math.isfinite(rate) or not 8000<=rate<=192000 or not 1<=len(x)<=48000 or len(x)!=len(target):
+                raise ValueError('Invalid optimization fixture')
+            x,target=tuple(x),tuple(target)
+            if any(not math.isfinite(v) or abs(v)>32 for seq in (x,target) for v in seq):
+                raise ValueError('Invalid fixture samples')
+            if not any(x):raise ValueError('Silent optimization input')
+            checked.append((rate,x,target))
+        return tuple(checked)
+    train,holdout=fixtures(train),fixtures(holdout)
+    if {x for _,x,_ in train}&{x for _,x,_ in holdout}:
+        raise ValueError('Training and holdout must use distinct input audio')
+    min_rate=min(rate for rate,_,_ in train+holdout)
+    latency=lambda size:1000.*size/min_rate
+    sizes=[size for size in SIZES if latency(size)<=max_latency_ms]
+    if baseline_size not in sizes:
+        raise ValueError('Baseline exceeds latency budget; choose a compatible baseline explicitly')
+    defaults=design['defaults'];source=design['source']
+    def score(size,params,data):
+        blob=capsule(source,params,size)
+        errors=[]
+        for rate,x,target in data:
+            y=render(blob,rate,list(x)+[0.]*size)
+            if len(y)!=len(x)+size or any(not math.isfinite(v) or abs(v)>32 for v in y):
+                raise ValueError('Invalid native spectral render')
+            denominator=max(math.fsum(v*v for v in target),1e-6*math.fsum(v*v for v in x),1e-30)
+            errors.append(math.sqrt(math.fsum((a-b)**2 for a,b in zip(y[size:],target))/denominator))
+        return max(errors)
+    axes=[tuple(sorted({max(0.,min(1.,defaults[i]*k)) for k in (.5,1.,1.5)}))
+          for i in design['active_parameters']]
+    rows=[]
+    for size in sizes:
+        for values in product(*axes):
+            params=list(defaults)
+            for i,value in zip(design['active_parameters'],values):params[i]=value
+            params=tuple(params)
+            rows.append((score(size,params,train),size,params))
+    # Deterministic tie break: retain baseline on equal error, otherwise prefer
+    # lower latency, then smallest parameter displacement.
+    best=min(rows,key=lambda row:(row[0],(row[1],row[2])!=(baseline_size,defaults),
+                                  row[1],sum(abs(a-b) for a,b in zip(row[2],defaults)),row[2]))
+    train_error,size,params=best
+    baseline_error=score(baseline_size,defaults,holdout)
+    candidate_error=baseline_error if (size,params)==(baseline_size,defaults) else score(size,params,holdout)
+    promoted=(size,params)!=(baseline_size,defaults) and candidate_error<.95*baseline_error
+    accepted_size,accepted_params=(size,params) if promoted else (baseline_size,defaults)
+    return {'design':design,'candidate_count':len(rows),'training':rows,
+            'selected_size':size,'selected_defaults':params,'selected_train_error':train_error,
+            'baseline_holdout_error':baseline_error,'candidate_holdout_error':candidate_error,
+            'accepted_holdout_error':candidate_error if promoted else baseline_error,
+            'accepted_size':accepted_size,'accepted_defaults':accepted_params,
+            'latency_samples':accepted_size,'worst_case_latency_ms':latency(accepted_size),
+            'promoted':promoted,'listening_verified':False,'release_qualified':False}
 
 NATIVE=r'''
 #include <complex>
