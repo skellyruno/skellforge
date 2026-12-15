@@ -109,13 +109,14 @@ class StudioApp:
         self.button(actions,"RENDER TEST TONE",lambda:self.render()).pack(side="left",padx=(0,6))
         self.button(actions,"RENDER LOCAL WAV",self.choose_wav,color=RAISED,fg=WHITE).pack(side="left",padx=6)
         self.button(actions,"EXPORT SOURCE / DEV ZIP",self.export,color=RAISED,fg=GREEN).pack(side="left",padx=6)
-        self.button(actions,"BUILD NATIVE VST3",self.build_native,color=GREEN,fg=BG).pack(side="left",padx=6)
+        self.button(actions,"EXPORT VST3",self.export_instant_vst3,color=GREEN,fg=BG).pack(side="left",padx=6)
         self.button(actions,"COPY VOCAL VST3",self.export_native,color=RAISED,fg=WHITE).pack(side="left",padx=6)
         playback=tk.Frame(self.audio,bg=BG);playback.pack(fill="x",padx=16,pady=(0,8))
         self.button(playback,"PLAY DRY",lambda:self.play("dry"),color=RAISED,fg=WHITE).pack(side="left",padx=(0,6))
         self.button(playback,"PLAY WET",lambda:self.play("wet"),color=RAISED,fg=GREEN).pack(side="left",padx=6)
         self.button(playback,"STOP",self.stop_audio,color=RAISED,fg=WHITE).pack(side="left",padx=6)
         self.button(playback,"EXPORT INSTANT GRAPH",self.export_instant,color=RAISED,fg=GREEN).pack(side="right",padx=6)
+        self.button(playback,"ADVANCED NATIVE BUILD",self.build_native,color=RAISED,fg=WHITE).pack(side="right",padx=6)
         self.audio_result=tk.Text(self.audio,bg=PANEL,fg=WHITE,relief="flat",font=("Consolas",10),state="disabled",wrap="word")
         self.audio_result.pack(fill="both",expand=True,padx=16,pady=(0,12))
         self.status=self.label(self.root,"Ready  •  no network or automatic installation",color=MUTED)
@@ -236,6 +237,22 @@ class StudioApp:
         if dest:
             try:self.session.export_instant(dest);self.notify('Exported compiler-free graph data; not a VST3 bundle.')
             except (ValueError,OSError) as exc:self.notify(str(exc),True)
+    def export_instant_vst3(self):
+        if self.busy or not self.session:return
+        from .studio_instant_vst3 import kit_root,graph_contract,export
+        if sys.platform!="win32":self.notify("Instant VST3 export requires Windows x64.",True);return
+        if not (kit_root()/"native-kit.json").is_file():
+            self.notify("This distribution has no qualified Instant VST3 kit. Advanced build remains available.",True);return
+        try:graph_contract(self.session)
+        except ValueError as exc:self.notify(str(exc),True);return
+        dest=filedialog.asksaveasfilename(defaultextension=".zip",filetypes=[("Qualified VST3 ZIP","*.zip")])
+        if not dest:return
+        from .studio_workbench import Session
+        snapshot=Session(self.session.prompt,self.session.spec["product_uuid"])
+        for id,value in self.session.values.items():snapshot.set(id,value)
+        self.tabs.select(self.build_tab)
+        self.write(self.log,"Exporting the precompiled native adapter and running the bundled VST3 validator (no compiler)...")
+        self.start("native",lambda:export(snapshot,dest))
     def build_native(self):
         if self.busy or not self.session:return
         from .studio_native import compatible,export,NATIVE_REV,SDK_REV

@@ -37,6 +37,10 @@ elif '--smoke' in sys.argv or '--instant-smoke' in sys.argv:
                 ab=audition(app.session,p/'ab');assert ab['difference_rms']>0
             app.session.export(p/'project.zip')
             assert Session.open(p/'project.zip').preset()==app.session.preset()
+            if '--instant-smoke' in sys.argv and (root/'native-kit/native-kit.json').is_file():
+                from skellforge.studio_instant_vst3 import export
+                result=export(app.session,p/'instant-vst3.zip')
+                assert result['compiler_required'] is False and result['official_validator']=='passed'
         with patch('skellforge.studio_app.messagebox.askyesno',return_value=True):
             app.create(True)
         app.root.update();assert len(app.session.values)==21
@@ -49,7 +53,7 @@ else:
     main()
 '''
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--out',type=Path,required=True);a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--out',type=Path,required=True);p.add_argument('--instant-kit',type=Path);a=p.parse_args()
     if sys.platform!='win32':raise RuntimeError('Windows build only')
     import tkinter
     base=Path(sys.base_prefix);out=a.out.resolve();out.parent.mkdir(parents=True,exist_ok=True);out.mkdir()
@@ -66,6 +70,10 @@ def main():
     root=Path(__file__).resolve().parents[1]
     shutil.copytree(root/'skellforge',out/'app'/'skellforge',ignore=shutil.ignore_patterns('__pycache__','*.pyc'))
     (out/'studio_boot.py').write_text(BOOT,encoding='utf-8')
+    if a.instant_kit:
+        sys.path.insert(0,str(root))
+        from skellforge.studio_instant_vst3 import verify_kit
+        verify_kit(a.instant_kit);shutil.copytree(a.instant_kit,out/'native-kit')
     build=out.parent/(out.name+'-launcher-build');build.mkdir()
     # Compile the shared engine once at distribution build time, never on the user's PC.
     subprocess.run([sys.executable,'-m','skellforge.factory_instant',str(build/'instant')],cwd=root,check=True,timeout=30)
@@ -81,7 +89,8 @@ def main():
     subprocess.run([str(exe),'--smoke'],check=True,timeout=260,cwd=out)
     result=json.loads((out/'smoke-result.json').read_text())
     if result!={'gui':'pass','compiled_dll':'pass','offline_ab':'pass','recall':'pass'}:raise RuntimeError('Incomplete smoke')
-    (out/'README.txt').write_text('Extract the entire folder. Open SkellForge Setup.exe for per-user installation, or open SkellForge Studio.exe for portable use. Python/Tk and Instant original EQ/compressor/saturation runtime included. Instant audition requires no compiler. Advanced generated DLL compilation requires installed Visual Studio C++ build tools and CMake. This is a DEV workbench; Custom native VST3 export needs the pinned SkellNative checkout and local complete Steinberg SDK. Live device processing is not yet implemented.\n',encoding='utf-8')
+    kit_note=' Bundled Instant VST3 export requires no compiler.' if a.instant_kit else ' This package does not include the Instant VST3 kit.'
+    (out/'README.txt').write_text('Extract the entire folder. Open SkellForge Setup.exe for per-user installation, or open SkellForge Studio.exe for portable use. Python/Tk and Instant original EQ/compressor/saturation runtime included. Instant audition requires no compiler. Advanced generated DLL compilation requires installed Visual Studio C++ build tools and CMake. This is a DEV workbench; Custom native VST3 export needs the pinned SkellNative checkout and local complete Steinberg SDK. Live device processing is not yet implemented.\n'+kit_note+'\n',encoding='utf-8')
     entries={x.relative_to(out).as_posix():hashlib.sha256(x.read_bytes()).hexdigest() for x in out.rglob('*') if x.is_file() and '__pycache__' not in x.parts}
     (out/'package-sha256.json').write_text(json.dumps(entries,indent=2),encoding='utf-8')
     subprocess.run([str(setup),'--smoke'],check=True,timeout=260,cwd=out)
