@@ -12,6 +12,8 @@ on:
       - 'skellforge/factory_capability_registry.py'
       - 'skellforge/factory_abstraction.py'
       - 'skellforge/factory_transformations.py'
+      - 'skellforge/factory_rational_transform.py'
+      - 'tests/test_rational_transform.py'
       - 'tests/test_transformations.py'
       - 'tests/test_abstraction.py'
       - 'tests/test_capability_synthesis.py'
@@ -76,3 +78,6 @@ jobs:
 
       - name: Verify transformation contracts and minimal-order selection
         run: python -m unittest discover -s tests -p test_transformations.py -v
+
+      - name: Verify exact rational algebra and safe rejection
+        run: python -m unittest discover -s tests -p test_rational_transform.py -v

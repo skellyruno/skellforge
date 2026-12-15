@@ -16,6 +16,13 @@ jobs:
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v5
+      - name: Provision required desktop test runtime if missing
+        run: |
+          if ! /usr/bin/python3 -c 'import tkinter' || ! command -v xvfb-run || ! command -v xauth; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends python3-tk xvfb xauth
+          fi
+          /usr/bin/python3 -c 'import tkinter; print(tkinter.TkVersion)'
       - name: Compile, audition and export through the Studio model
         env:
           FORGE_STUDIO_TEST: '1'

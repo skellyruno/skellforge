@@ -333,3 +333,32 @@ extern "C" double forge_measure(void* h,unsigned blocks) noexcept {
                   'semantic cases',transformed['semantic_cases'],'max difference',transformed['max_native_difference'],
                   'reference',transformed['max_reference_difference'],'promoted',transformed['promoted'],
                   'timing',transformed['timing'],flush=True)
+            # Exact algebraic proof and native qualification of two distinct
+            # linear cascade families. Reference uses direct separate histories.
+            from skellforge.factory_capability_synthesis import Recurrence
+            from skellforge.factory_rational_transform import discover as discover_fusion,qualify_fusion
+            for j,pair in enumerate((
+                    (Recurrence((.25,),(.5,)),Recurrence((.5,-.25),())),
+                    (Recurrence((.25,),(.25,)),Recurrence((.5,),(-.25,))))):
+                fusion=discover_fusion([c.descriptor() for c in pair],measure)
+                def probe(rate,seed):
+                    rng=random.Random(seed);x=[.85*rng.uniform(-1,1) for _ in range(4096)]
+                    return rate,x,list(x)
+                result_fusion=qualify_fusion(render,measure,fusion,
+                    [probe(44100,6500+2*j),probe(96000,6501+2*j)],ledger=ledger)
+                self.assertTrue(result_fusion['equivalent'],result_fusion)
+                self.assertEqual(result_fusion['semantic_cases'],16)
+                self.assertEqual(result_fusion['challenger']['stage_count'],1)
+                self.assertTrue(result_fusion['challenger']['proof']['cross_product_equal'])
+                self.assertEqual(result_fusion['accepted'],result_fusion['challenger'] if result_fusion['promoted'] else result_fusion['baseline'])
+                if j==0:
+                    self.assertEqual(result_fusion['challenger']['kind'],'cancelled')
+                    self.assertEqual(result_fusion['challenger']['state_slots'],0)
+                fk=reopened.append({'release_qualified':False,'plan':fusion,'result':result_fusion})
+                self.assertIn(fk,reopened.read())
+                print('PASS exact rational transformation',j,result_fusion['challenger']['kind'],
+                    'stages',result_fusion['baseline']['stage_count'],result_fusion['challenger']['stage_count'],
+                    'state',result_fusion['baseline']['state_slots'],result_fusion['challenger']['state_slots'],
+                    'registers',result_fusion['baseline']['registers'],result_fusion['challenger']['registers'],
+                    'native error',result_fusion['native_difference'],'reference',result_fusion['reference_difference'],
+                    'promoted',result_fusion['promoted'],'timing',result_fusion['timing'],flush=True)
