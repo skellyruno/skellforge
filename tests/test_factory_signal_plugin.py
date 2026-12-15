@@ -14,6 +14,15 @@ from skellforge.factory_signal_ir import reference
 class Event(c.Structure):
     _fields_=[('offset',c.c_uint32),('id',c.c_uint32),('value',c.c_double)]
 class Contracts(unittest.TestCase):
+    def test_adaptive_contract(self):
+        from skellforge.factory_adaptive_dynamics import MODES,session,source
+        from skellforge.factory_professional_dynamics import session as original
+        for mode in MODES:
+            self.assertEqual(session(mode).program[:8],b'SKSIG005')
+        self.assertEqual(session('peak-fixed').program,original().program)
+        self.assertEqual(len({session(m).manifest['processor_fuid'] for m in MODES}),4)
+        with self.assertRaises(ValueError):source('rms-fixed',7.)
+
     def test_soft_knee_continuity(self):
         from skellforge.factory_professional_dynamics import gain_db,source,session
         for threshold in (-30.,-18.,-6.):
@@ -153,18 +162,18 @@ class Compiled(unittest.TestCase):
         soft=soft_session();soft_ids=list(soft.values)
         meter=d.forge_signal_capsule_read_state
         meter.argtypes=[c.c_void_p,c.c_uint,c.c_uint,c.POINTER(c.c_double)];meter.restype=c.c_int
-        def render_soft(rate,l,r,p,events=None,block=256,bits=64,verify=False):
+        def render_soft(rate,l,r,p,events=None,block=256,bits=64,verify=False,make_session=soft_session,make_oracle=soft_oracle):
             T=c.c_double if bits==64 else c.c_float;P=c.POINTER(T);fn=getattr(d,'forge_signal_capsule_process'+str(bits))
             fn.argtypes=[c.c_void_p,c.POINTER(P),c.POINTER(P),c.c_size_t,c.POINTER(Event),c.c_uint];fn.restype=c.c_int
-            s=soft_session()
-            for j,value in enumerate(p):s.set(soft_ids[j],value)
+            s=make_session();ids=list(s.values)
+            for j,value in enumerate(p):s.set(ids[j],value)
             blob=s.capsule();h=d.forge_signal_capsule_create(rate,block,blob,len(blob));self.assertTrue(h)
             n=len(l);a,b,u,v=(T*n)(*l),(T*n)(*r),(T*n)(),(T*n)()
-            ref=soft_oracle(list(a),list(b),p,rate,events) if verify else None
+            ref=make_oracle(list(a),list(b),p,rate,events) if verify else None
             try:
                 for start in range(0,n,block):
                     end=min(start+block,n)
-                    ev=[Event(k-start,soft_ids[j],value) for k,items in sorted((events or {}).items()) if start<=k<end for j,value in items]
+                    ev=[Event(k-start,ids[j],value) for k,items in sorted((events or {}).items()) if start<=k<end for j,value in items]
                     buf=(Event*len(ev))(*ev);ptr=lambda z:c.cast(c.byref(z,start*c.sizeof(T)),P)
                     self.assertEqual(fn(h,(P*2)(ptr(a),ptr(b)),(P*2)(ptr(u),ptr(v)),end-start,buf,len(ev)),1)
                     if verify:
@@ -204,5 +213,24 @@ class Compiled(unittest.TestCase):
         with self.assertRaises(ValueError):qualify_preset(render_soft,frozen,[train[0],fixture(96000,17)])
         print('PASS soft-knee dynamics and actual state metering',soft_cases,'native cases; objective preset search',
               len(frozen['plan']['trials']),'candidates', 'selected',frozen['plan']['candidate'],'result',result,flush=True)
-
-
+        from skellforge.factory_adaptive_dynamics import MODES,session as adaptive_session,oracle as adaptive_oracle,discover as adaptive_discover,qualify as adaptive_qualify
+        def render_adaptive(mode,makeup,rate,l,r,p,events=None,block=256,bits=64,verify=False):
+            return render_soft(rate,l,r,p,events,block,bits,verify,
+                make_session=lambda:adaptive_session(mode,makeup),
+                make_oracle=lambda a,b,p,r,e:adaptive_oracle(mode,a,b,p,r,e,makeup))
+        cases=0
+        for mode in MODES:
+            for rate in (44100,48000,96000,192000):
+                n=int(.06*rate);l=[.72*math.sin(.14*i) for i in range(n)];r=[.08*math.cos(.21*i) for i in range(n)]
+                l[3]=float('nan');r[7]=float('inf')
+                events={n//2:((0,.2),(1,.8),(2,.1),(3,.9))}
+                for bits in (32,64):
+                    a=render_adaptive(mode,0.,rate,l,r,SOFT_DEFAULTS,events,17,bits,True)
+                    b=render_adaptive(mode,0.,rate,l,r,SOFT_DEFAULTS,events,256,bits,True)
+                    self.assertEqual(a,b);cases+=2
+        frozen_adaptive=adaptive_discover(render_adaptive,[fixture(48000,23),fixture(48000,29)],(.75,.2,.3,.1))
+        adaptive_result=adaptive_qualify(render_adaptive,frozen_adaptive,[fixture(44100,31),fixture(96000,37)])
+        self.assertEqual(adaptive_result['accepted_mode'],frozen_adaptive['plan']['selected'] if adaptive_result['detector_promoted'] else 'peak-fixed')
+        with self.assertRaises(ValueError):adaptive_qualify(render_adaptive,frozen_adaptive,[fixture(48000,23),fixture(96000,37)])
+        print('PASS adaptive dynamics',cases,'native cases; modes',[(v['mode'],v['worst']) for v in frozen_adaptive['plan']['trials']],
+              'selected',frozen_adaptive['plan']['selected'],'makeup proposal',frozen_adaptive['plan']['makeup_db'],'result',adaptive_result,flush=True)
