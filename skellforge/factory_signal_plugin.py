@@ -30,6 +30,8 @@ class SignalSession:
         contract={'schema':1,'product_uuid':product,'variant':VARIANT,'program_sha256':hashlib.sha256(program).hexdigest(),'parameters':params}
         fp=hashlib.sha256(json.dumps(contract,sort_keys=True,separators=(',',':'),allow_nan=False).encode()).hexdigest()
         self.prompt='Equation: '+source
+        request=[line.removeprefix('# Forge request: ') for line in source.splitlines() if line.startswith('# Forge request: Design: ')]
+        if len(request)==1 and len(request[0])<=512:self.prompt=request[0]
         self.report=None
         self.spec={'schema':1,'product_uuid':product,'variant':VARIANT,'source':source,'defaults':list(defaults)}
         self.manifest=dict(contract,processor_fuid=p,controller_fuid=c,host_state_fingerprint=fp,host_state_bytes=64,

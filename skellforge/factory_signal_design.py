@@ -77,7 +77,7 @@ def design(prompt):
     # VST3 identity. The native editor still uses stable P0…P3 labels.
     labels=tuple(controls)
     hints='; '.join(f'P{i}={label} ({lo:g}..{hi:g} {unit})' for i,(label,lo,hi,unit) in enumerate(labels))
-    source='; '.join(['out = '+current]+[f's{i} = {expr}' for i,expr in enumerate(states)])+'\n# Forge design: '+hints
+    source='; '.join(['out = '+current]+[f's{i} = {expr}' for i,expr in enumerate(states)])+'\n# Forge request: Design: '+text+'\n# Forge design: '+hints
     compile_signal(source) # exact same limit as native capsule
     return Design(source,tuple(defaults+[0.]*(4-len(defaults))),labels,tuple(stages))
 

@@ -82,11 +82,15 @@ class StudioApp:
         bar=tk.Frame(self.root,bg=PANEL);bar.pack(fill="x",padx=20,pady=(0,8))
         self.prompt=self.input(bar,"Build a plugin with EQ, compressor and saturation",width=60)
         self.prompt.pack(side="left",fill="x",expand=True,padx=10,pady=10)
-        self.create_btn=self.button(bar,"CREATE",self.create);self.create_btn.pack(side="left",padx=5)
-        self.button(bar,"VOCAL RECIPE",lambda:self.create(True),color=RAISED,fg=GREEN).pack(side="left",padx=5)
-        self.button(bar,"DESIGN",self.design_example,color=RAISED,fg=GREEN).pack(side="left",padx=5)
-        self.button(bar,"EQUATION",self.equation_example,color=RAISED,fg=GREEN).pack(side="left",padx=5)
-        self.button(bar,"OPEN",self.open_project,color=RAISED,fg=WHITE).pack(side="left",padx=(5,10))
+        self.create_btn=self.button(bar,"CREATE",self.create);self.create_btn.pack(side="right",padx=10)
+        tools=tk.Frame(self.root,bg=BG);tools.pack(fill="x",padx=20,pady=(0,6))
+        self.button(tools,"VOCAL RECIPE",lambda:self.create(True),color=RAISED,fg=GREEN).pack(side="left",padx=(0,6))
+        self.button(tools,"DESIGN",self.design_example,color=RAISED,fg=GREEN).pack(side="left",padx=6)
+        self.button(tools,"EQUATION",self.equation_example,color=RAISED,fg=GREEN).pack(side="left",padx=6)
+        self.button(tools,"OPEN",self.open_project,color=RAISED,fg=WHITE).pack(side="left",padx=6)
+        self.label(tools,"OFFLINE  /  NATIVE  /  DEV",color=MUTED,bold=True).pack(side="right",padx=4)
+        self.status=self.label(self.root,"Ready  •  no network or automatic installation",color=MUTED,anchor="w")
+        self.status.pack(side="bottom",fill="x",padx=22,pady=(5,12))
         self.tabs=ttk.Notebook(self.root,style="Dark.TNotebook");self.tabs.pack(fill="both",expand=True,padx=20,pady=4)
         self.design=tk.Frame(self.tabs,bg=BG);self.build_tab=tk.Frame(self.tabs,bg=BG);self.audio=tk.Frame(self.tabs,bg=BG)
         for tab,title in ((self.design,"01  DESIGN"),(self.build_tab,"02  BUILD / OPTIMIZE"),(self.audio,"03  AUDITION / EXPORT")):
@@ -123,8 +127,7 @@ class StudioApp:
         self.button(playback,"ADVANCED NATIVE BUILD",self.build_native,color=RAISED,fg=WHITE).pack(side="right",padx=6)
         self.audio_result=tk.Text(self.audio,bg=PANEL,fg=WHITE,relief="flat",font=("Consolas",10),state="disabled",wrap="word")
         self.audio_result.pack(fill="both",expand=True,padx=16,pady=(0,12))
-        self.status=self.label(self.root,"Ready  •  no network or automatic installation",color=MUTED)
-        self.status.pack(anchor="w",padx=22,pady=(5,12))
+
 
     def notify(self,msg,error=False):self.status.configure(text=msg,fg=RED if error else MUTED)
     def write(self,widget,msg):
@@ -177,6 +180,7 @@ class StudioApp:
         self.summary.configure(text=f"{m['program_registers']} instructions / 4 live controls / ORIGINAL SIGNAL" if signal else f"{len(m['chain'])} stages   /   {len(m['parameters'])} live controls   /   {m['variant']}")
         lookup={p['id']:p for p in m['parameters']}
         hints=control_hints(self.session.spec['source']) if signal else {}
+        used=set(self.session.program[16+i*12+3] for i in range(self.session.program[8]) if self.session.program[16+i*12]==2) if signal else set()
         modules=[{'family':'SIGNAL PROGRAM','source':'original equation','controls':[{'id':p['id'],'label':p['label']} for p in m['parameters']]}] if signal else m['editor_contract']['module_order']
         for i,module in enumerate(modules):
             panel=tk.Frame(self.modules,bg=PANEL,highlightthickness=1,highlightbackground=LINE)
@@ -190,8 +194,9 @@ class StudioApp:
                 p=lookup[entry['id']]
                 line=tk.Frame(panel,bg=PANEL);line.pack(fill="x",padx=12,pady=4)
                 hint=hints.get(int(entry['label'][1])) if signal else None
-                label=hint[0] if hint else entry['label']
-                self.label(line,label,width=12,anchor="w").pack(side="left")
+                active=not signal or int(entry['label'][1]) in used
+                label=hint[0] if hint else entry['label'] if active else entry['label']+' (unused)'
+                self.label(line,label,width=13,anchor="w",color=WHITE if active else MUTED).pack(side="left")
                 value=self.label(line,"",color=GREEN,width=10,anchor="e");value.pack(side="right")
                 def changed(v,p=p,value=value,hint=hint):
                     n=float(v);self.session.set(p['id'],n)
@@ -207,8 +212,15 @@ class StudioApp:
                 n=self.session.values[p['id']];scale.set(n);scale.configure(command=changed);scale.pack(side="left",fill="x",expand=True,padx=4);changed(n)
                 def reset(event,scale=scale,p=p,changed=changed):
                     scale.set(p["normalized_default"]);changed(p["normalized_default"]);return "break"
-                scale.bind("<Double-Button-1>",reset)
+                if active:scale.bind("<Double-Button-1>",reset)
+                else:scale.state(["disabled"]);value.configure(text="Reserved",fg=MUTED)
             self.label(panel,"",size=2).pack()
+            if signal:
+                details=tk.Frame(panel,bg=BG);details.pack(fill="x",padx=10,pady=(4,10))
+                self.label(details,"SIGNAL SOURCE  /  READ ONLY",color=GREEN,bold=True,size=9).pack(anchor="w",padx=10,pady=(8,4))
+                source=tk.Text(details,bg=BG,fg=MUTED,relief="flat",height=6,font=("Consolas",10),wrap="word",padx=10,pady=6)
+                source.insert("1.0",self.session.spec["source"].split("\n# Forge",1)[0]);source.configure(state="disabled");source.pack(fill="x")
+                self.label(details,"Unused slots stay reserved for stable native parameter identity.",color=MUTED,size=9).pack(anchor="w",padx=10,pady=(0,8))
     def start(self,kind,work):
         if self.busy:return
         self.busy=True;self.create_btn.configure(state="disabled");self.build_btn.configure(state="disabled")
@@ -223,9 +235,12 @@ class StudioApp:
         if not self.session or self.busy:return
         if isinstance(self.session,SignalSession):
             from .factory_signal_ir import compile_signal
-            raw=compile_signal(self.session.spec['source'],optimize=False)
-            self.tabs.select(self.build_tab);self.write(self.log,f"Signal optimization: {raw[8]} → {self.session.program[8]} instructions. Native audition and VST3 validation available without compilation.")
-            self.notify('Optimized equation ready; use audition and export.');return
+            try:raw=compile_signal(self.session.spec['source'],optimize=False)
+            except ValueError as exc:self.notify('Baseline exceeds the bounded runtime: '+str(exc),True);return
+            from .studio_signal_qualify import qualify_signal
+            snapshot=self.session.snapshot()
+            self.tabs.select(self.build_tab);self.write(self.log,f"Signal optimization: {raw[8]} → {snapshot.program[8]} instructions. Comparing native audio...")
+            self.start('signal-qa',lambda:qualify_signal(snapshot));return
         session=self.session;dest=self.next_path("build")
         self.tabs.select(self.build_tab);self.write(self.log,"Compiling reviewed candidates and qualifying audio...")
         self.start("build",lambda:session.build(dest))
@@ -321,6 +336,8 @@ class StudioApp:
             self.busy=False;self.create_btn.configure(state="normal");self.build_btn.configure(state="normal")
             if kind=="build":
                 self.write(self.log,json.dumps(result,indent=2));self.notify("Qualified portable DEV library: "+result['selected'])
+            elif kind=="signal-qa":
+                self.write(self.log,json.dumps(result,indent=2));self.notify("Signal instruction optimization: native parity passed. Listening not verified.")
             elif kind=="native":
                 self.write(self.log,json.dumps(result,indent=2));self.notify("Qualified native DEV bundle exported. Physical FL Studio not tested.")
             elif kind=="audio":

@@ -45,6 +45,21 @@ class GUI(unittest.TestCase):
                 subprocess.run(['import','-window','root',str(dest)],check=True,timeout=10)
             else:
                 ImageGrab.grab().save(dest)
-            print('PASS real Tk window, two prompt recipes and actual screen capture',flush=True)
+            from skellforge.factory_signal_design import EXAMPLE
+            app.prompt.delete(0,'end');app.prompt.insert(0,EXAMPLE)
+            with patch('skellforge.studio_app.messagebox.askyesno',return_value=True):app.create()
+            app.root.geometry('960x680');app.root.update()
+            self.assertEqual(app.session.prompt,EXAMPLE)
+            self.assertEqual(len(app.modules.winfo_children()),1)
+            def descendants(w):
+                yield w
+                for c in w.winfo_children():yield from descendants(c)
+            buttons=[w for w in descendants(app.root) if w.winfo_class()=='Button' and w.cget('text')=='OPEN']
+            self.assertEqual(len(buttons),1);self.assertTrue(buttons[0].winfo_ismapped());self.assertTrue(app.status.winfo_ismapped())
+            try:
+                from PIL import ImageGrab
+            except ImportError:subprocess.run(['import','-window','root',str(dest.with_name('studio-design-minimum.png'))],check=True,timeout=10)
+            else:ImageGrab.grab().save(dest.with_name('studio-design-minimum.png'))
+            print('PASS real Tk window, graph and original designs, minimum-width toolbar and actual captures',flush=True)
         finally:
             with patch('skellforge.studio_app.messagebox.askyesno',return_value=True):app._close()
