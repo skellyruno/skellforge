@@ -4,6 +4,7 @@ on:
     paths:
       - 'skellforge/factory_signal_ir.py'
       - 'tests/test_factory_signal_ir.py'
+      - 'tests/test_signal_rate.py'
       - '.github/workflows/forge-signal-ir.yml'
 concurrency:
   group: forge-signal-ir-${{ github.event.pull_request.number }}
@@ -18,3 +19,7 @@ jobs:
         env:
           FORGE_SIGNAL_TEST: '1'
         run: python -m unittest discover -s tests -p test_factory_signal_ir.py -v
+      - name: Compare rate-aware native filter and parameter-epoch hoisting
+        env:
+          FORGE_RATE_TEST: '1'
+        run: python -m unittest discover -s tests -p test_signal_rate.py -v

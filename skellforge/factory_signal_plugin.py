@@ -153,7 +153,7 @@ extern "C" void* forge_signal_capsule_create(double rate,std::size_t frames,cons
         if(!id||index(*h,id)>=0||!valid(initial)||!valid(target))return nullptr;
         h->ids[i]=id;
     }
-    h->program=forge_signal_create(p+prefix,n-prefix-4);
+    h->program=forge_signal_create_at_rate(rate,p+prefix,n-prefix-4);
     if(!h->program)return nullptr;
     for(unsigned i=0;i<4;++i)if(!forge_signal_set(h->program,i,f64(p+144+8*i)))return nullptr;
     return h.release();
