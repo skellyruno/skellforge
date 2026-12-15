@@ -82,10 +82,12 @@ class GUI(unittest.TestCase):
                 app.root.update();self.assertEqual(len(app.visual.doc['components']),5)
                 self.assertAlmostEqual(app.session.values[list(app.session.values)[1]],.73)
             from PIL import ImageGrab
+            app.root.update_idletasks();app.root.update()
             ImageGrab.grab().save(dest.with_name('studio-visual-designer.png'))
             app.tabs.select(app.graph_tab);app.root.update()
             g=app.graph;g.add('bell-eq');g.add('compressor');g.add('saturation');g.move(-1)
             self.assertEqual([n['kind'] for n in g.graph.nodes],['bell-eq','saturation','compressor'])
+            app.root.update_idletasks();app.root.update()
             ImageGrab.grab().save(dest.with_name('studio-dsp-graph.png'))
             with patch('skellforge.studio_app.messagebox.askyesno',return_value=True):g.create()
             self.assertEqual(len(app.session.spec['chain']),3)

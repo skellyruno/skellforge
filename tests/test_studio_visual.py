@@ -1,6 +1,6 @@
 import unittest,tempfile,copy,zipfile
 from pathlib import Path
-from skellforge.studio_visual import Graph,default_layout,validate_layout,save_visual,open_visual,catalog_key,signal_hints
+from skellforge.studio_visual import Graph,default_layout,validate_layout,save_visual,open_visual,catalog_key,signal_hints,add_component
 from skellforge.studio_workbench import Session
 from skellforge.factory_plugin_catalog import CATALOG,session as catalog_session
 from skellforge.studio_instant_vst3 import graph_contract
@@ -39,3 +39,10 @@ class Visual(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp)/'project.zip';save_visual(fork,default_layout(fork),p)
             restored,_=open_visual(p);self.assertEqual(restored.preset(),fork.preset())
+
+    def test_new_components_do_not_overlap(self):
+        s=catalog_session('grasp_pro');doc=default_layout(s)
+        for kind in ('fader','label','knob','fader'):
+            old=doc;doc,id=add_component(doc,s,kind)
+            item=next(v for v in doc['components'] if v['id']==id)
+            self.assertTrue(all(item['x']+item['w']<=v['x'] or v['x']+v['w']<=item['x'] or item['y']+item['h']<=v['y'] or v['y']+v['h']<=item['y'] for v in old['components']))

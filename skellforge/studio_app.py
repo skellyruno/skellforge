@@ -28,7 +28,7 @@ RED = "#fd6974"
 class StudioApp:
     def __init__(self):
         self.root=tk.Tk()
-        self.root.title("SkellForge Studio — Prompt Workbench")
+        self.root.title("SkellForge Studio — Native Workbench")
         self.root.geometry("1180x790")
         self.root.minsize(960,680)
         self.root.configure(bg=BG)
@@ -53,6 +53,10 @@ class StudioApp:
                   foreground=[("selected", GREEN)])
         style.configure("Forge.TCombobox", fieldbackground=RAISED, background=RAISED,
                         foreground=WHITE, arrowcolor=GREEN, bordercolor=LINE)
+        style.map("Forge.TCombobox",fieldbackground=[("readonly",RAISED)],foreground=[("readonly",WHITE)],selectbackground=[("readonly",RAISED)],selectforeground=[("readonly",WHITE)])
+        self.root.option_add("*TCombobox*Listbox.background",RAISED)
+        self.root.option_add("*TCombobox*Listbox.foreground",WHITE)
+        self.root.option_add("*TCombobox*Listbox.selectBackground","#34512c")
         style.configure("Forge.Vertical.TScrollbar", background=RAISED, troughcolor=BG, bordercolor=LINE, lightcolor=LINE, darkcolor=LINE, arrowcolor=MUTED)
         style.configure("Forge.Horizontal.TScale", background=GREEN, troughcolor=RAISED, bordercolor=LINE, lightcolor=LINE, darkcolor=LINE)
 
@@ -78,7 +82,7 @@ class StudioApp:
         header=tk.Frame(self.root,bg=BG);header.pack(fill="x",padx=20,pady=(14,8))
         self.label(header,"SKELL",size=23,bold=True).pack(side="left")
         self.label(header,"FORGE",color=GREEN,size=23,bold=True).pack(side="left")
-        self.label(header,"STUDIO  /  PROMPT WORKBENCH",color=MUTED,size=11,bold=True).pack(side="right")
+        self.label(header,"STUDIO  /  NATIVE WORKBENCH",color=MUTED,size=11,bold=True).pack(side="right")
         bar=tk.Frame(self.root,bg=PANEL);bar.pack(fill="x",padx=20,pady=(0,8))
         self.prompt=self.input(bar,"Build a plugin with EQ, compressor and saturation",width=60)
         self.prompt.pack(side="left",fill="x",expand=True,padx=10,pady=10)

@@ -35,6 +35,14 @@ elif '--smoke' in sys.argv or '--instant-smoke' in sys.argv:
                 report=app.session.build(p/'build')
                 assert report['target']=='windows-portable-dev' and report['binary_name']=='graph.dll'
                 ab=audition(app.session,p/'ab');assert ab['difference_rms']>0
+            # Exercise the actual packaged visual workspace and preserve
+            # normalized control state in a separate visual project archive.
+            from skellforge.studio_visual import save_visual,open_visual
+            app.tabs.select(app.visual_tab);app.root.update()
+            v=app.visual;v.add('fader');v.put(v.value,'.71');v.apply()
+            save_visual(app.session,v.doc,p/'visual.zip')
+            visual_session,layout=open_visual(p/'visual.zip')
+            assert visual_session.preset()==app.session.preset() and len(layout['components'])==9
             app.session.export(p/'project.zip')
             assert Session.open(p/'project.zip').preset()==app.session.preset()
             if '--instant-smoke' in sys.argv and (root/'native-kit/native-kit.json').is_file():
@@ -65,13 +73,24 @@ elif '--smoke' in sys.argv or '--instant-smoke' in sys.argv:
             signal.export(p/'signal.zip');assert SignalSession.open(p/'signal.zip').capsule()==signal.capsule()
             if '--instant-smoke' in sys.argv and (root/'native-kit/native-kit.json').is_file():
                 from skellforge.studio_instant_vst3 import verify_kit,export
-                if verify_kit(root/'native-kit')['abi']=='SKFGPK01+SKFGSG01':
+                km=verify_kit(root/'native-kit')
+                if km['abi'] in ('SKFGPK01+SKFGSG01','SKFGPK01+SKFGSG01+SKFGUP01'):
                     report=export(signal,p/'signal-vst3.zip');assert report['official_validator']=='passed'
                     if verify_kit(root/'native-kit').get('signal_ir_max',2)>=3:
                         report=export(echo,p/'echo-vst3.zip');assert report['official_validator']=='passed'
                     if verify_kit(root/'native-kit').get('signal_ir_max',2)>=4:
                         for label,session in (('spectral',spectral),('cubic',cubic)):
                             report=export(session,p/(label+'-vst3.zip'));assert report['official_validator']=='passed'
+                    if km.get('signal_ir_max',2)>=5:
+                        from skellforge.factory_plugin_catalog import session as catalog_session,preset_bank
+                        grasp=catalog_session('grasp_pro')
+                        for id,value in zip(grasp.values,preset_bank('grasp_pro')['Dynamic Contrast']):grasp.set(id,value)
+                        gr=audition(grasp,p/'grasp-pro-ab',instant=True);assert gr['difference_rms']>0
+                        report=export(grasp,p/'grasp-pro-vst3.zip');assert report['official_validator']=='passed'
+                if km['abi']=='SKFGPK01+SKFGSG01+SKFGUP01':
+                    from skellforge.factory_unified_product import Product
+                    product=Product.from_description('spectral: reduce muddiness; signal: soft clip with drive 2')
+                    report=export(product,p/'unified-vst3.zip');assert report['official_validator']=='passed'
         with patch('skellforge.studio_app.messagebox.askyesno',return_value=True):
             app.create(True)
         app.root.update();assert len(app.session.values)==21
@@ -125,7 +144,7 @@ def main():
     result=json.loads((out/'smoke-result.json').read_text())
     if result!={'gui':'pass','compiled_dll':'pass','offline_ab':'pass','recall':'pass'}:raise RuntimeError('Incomplete smoke')
     kit_note=' Bundled Instant VST3 export requires no compiler.' if a.instant_kit else ' This package does not include the Instant VST3 kit.'
-    (out/'README.txt').write_text('Extract the entire folder. Open SkellForge Setup.exe for per-user installation, or open SkellForge Studio.exe for portable use. Python/Tk and Instant original EQ/compressor/saturation runtime included. Instant audition requires no compiler. Advanced generated DLL compilation requires installed Visual Studio C++ build tools and CMake. This is a DEV workbench; Custom native VST3 export needs the pinned SkellNative checkout and local complete Steinberg SDK. Live device processing is not yet implemented.\n'+kit_note+'\n',encoding='utf-8')
+    (out/'README.txt').write_text('Extract the entire folder. Open SkellForge Setup.exe for per-user installation, or open SkellForge Studio.exe for portable use. Python/Tk and Instant original EQ/compressor/saturation runtime included. Instant audition requires no compiler. Advanced generated DLL compilation requires installed Visual Studio C++ build tools and CMake. This is a DEV workbench; Custom native VST3 export needs the pinned SkellNative checkout and local complete Steinberg SDK. UI DESIGN allows bound knob/fader/label layout editing and visual ZIP recall; custom layout is not yet rendered by the native adapter. DSP GRAPH constructs serial native projects and opens catalog presets. Live device processing is not yet implemented.\n'+kit_note+'\n',encoding='utf-8')
     entries={x.relative_to(out).as_posix():hashlib.sha256(x.read_bytes()).hexdigest() for x in out.rglob('*') if x.is_file() and '__pycache__' not in x.parts}
     (out/'package-sha256.json').write_text(json.dumps(entries,indent=2),encoding='utf-8')
     subprocess.run([str(setup),'--smoke'],check=True,timeout=260,cwd=out)

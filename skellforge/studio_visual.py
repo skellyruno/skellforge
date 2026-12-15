@@ -15,6 +15,7 @@ from .studio_workbench import Session
 from .factory_signal_plugin import SignalSession
 from .factory_plugin_catalog import CATALOG,DISPLAY,preset_bank,session as catalog_session
 from .factory_live_prompt import DEFAULT_ORIGINAL
+from .factory_signal_design import control_hints
 
 BG='#090b0b';PANEL='#141818';RAISED='#202727';LINE='#2e3a35';GREEN='#90ff44';WHITE='#f0f3ef';MUTED='#97a6a0'
 KINDS=('knob','fader','label')
@@ -30,7 +31,8 @@ def catalog_key(session):
 
 def labels(session):
     key=catalog_key(session)
-    return {p['id']:(CATALOG[key]['labels'][i] if key else p.get('label',p['key'].split('--')[-1].title()))
+    hints=control_hints(session.spec['source']) if isinstance(session,SignalSession) else {}
+    return {p['id']:(CATALOG[key]['labels'][i] if key else hints[i][0] if i in hints else p.get('label',p['key'].split('--')[-1].title()))
             for i,p in enumerate(session.manifest['parameters'])}
 
 def signal_hints(session):
@@ -65,6 +67,29 @@ def default_layout(session):
     items=[{'id':'control-'+str(i+1),'kind':'knob','param':id,'text':name[:48],'x':12+(i%cols)*116,
             'y':44+(i//cols)*108,'w':108,'h':100} for i,(id,name) in enumerate(named.items())]
     return validate_layout({'schema':1,'fingerprint':session.manifest['host_state_fingerprint'],'width':w,'height':h,'components':items},session)
+
+def add_component(doc,session,kind):
+    """Allocate a non-overlapping position, growing canvas height if needed."""
+    if kind not in KINDS:raise ValueError('Unknown component')
+    doc=validate_layout(doc,session)
+    items=doc['components']
+    ids={c['id'] for c in items};i=1
+    while 'control-'+str(i) in ids:i+=1
+    param=None if kind=='label' else next(iter(session.values))
+    w,h=100,96
+    # Keep the header clear. Prefer a complete empty grid cell, then
+    # extend the canvas rather than placing on top of existing controls.
+    def free(x,y):
+        return all(x+w+6<=c['x'] or c['x']+c['w']+6<=x or y+h+6<=c['y'] or c['y']+c['h']+6<=y for c in items)
+    pos=next(((x,y) for y in range(44,doc['height']-h+1,108) for x in range(12,doc['width']-w+1,116) if free(x,y)),None)
+    if pos is None:
+        y=max(44,max((c['y']+c['h']+8 for c in items),default=44))
+        doc['height']=max(doc['height'],y+h+12)
+        pos=(12,y)
+    c={'id':'control-'+str(i),'kind':kind,'param':param,'text':'Text' if param is None else labels(session)[param][:48],
+       'x':pos[0],'y':pos[1],'w':w,'h':h}
+    items.append(c)
+    return validate_layout(doc,session),c['id']
 
 def save_visual(session,doc,destination):
     doc=validate_layout(doc,session);dest=Path(destination)
@@ -173,7 +198,8 @@ class VisualWorkspace:
     def sync(self,session,layout=None):
         if session is not self.session or layout is not None:
             self.session=session;self.doc=validate_layout(layout,session) if layout is not None else default_layout(session) if session else None
-            self.selected=None;self.drag=None;self.undo_stack=[];self.redo_stack=[]
+            self.selected=self.doc['components'][0]['id'] if self.doc and self.doc['components'] else None
+            self.drag=None;self.undo_stack=[];self.redo_stack=[]
             self.refresh()
         else:self.draw()
     def guard(self):return self.doc is not None and not self.app.busy
@@ -258,12 +284,7 @@ class VisualWorkspace:
     def add(self,kind):
         if not self.guard():return
         try:
-            doc=copy.deepcopy(self.doc);ids={c['id'] for c in doc['components']};i=1
-            while 'control-'+str(i) in ids:i+=1
-            param=None if kind=='label' else next(iter(self.session.values))
-            c={'id':'control-'+str(i),'kind':kind,'param':param,'text':'Text' if param is None else labels(self.session)[param][:48],
-               'x':8,'y':36,'w':100,'h':96}
-            doc['components'].append(c);self.commit(doc);self.selected=c['id'];self.refresh()
+            doc,id=add_component(self.doc,self.session,kind);self.commit(doc);self.selected=id;self.refresh()
         except ValueError as exc:self.app.notify(str(exc),True)
     def remove(self):
         if not self.guard() or not self.item():return
