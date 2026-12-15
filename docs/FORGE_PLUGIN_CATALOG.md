@@ -4,3 +4,6 @@ First three generated effects: Ember (harmonic saturation), Strike (signed trans
 
 ## R2
 R1 verified 141 official validator checks, 144 independent loaded host cases, 15 actual editor captures. R2 adds display-only physical mappings, four authored starting points per product (default plus three) with exact same normalized identity/state, source-project reopen checks and named native test presets. Preset choices are not listening-qualified. No DSP edits. Host-specific .fst/.vstpreset integration is not yet provided; Forge project presets and parameter recipes are included.
+
+## R4
+Veil is a fourth, separately identified effect: TPT state-variable parametric bell, 100–8000 Hz center frequency, Q .5–4, ±12 dB full-mix center gain, wet mix. Three authored presets plus default. Independent direct C++ reference, analytical center-gain and unity tests across four rates. Existing Ember, Strike and Ghost exact R3 capsule hashes are pinned by regression test (verified artifacts, not reconstructed identities). No sound or state change to those products. Not a multiband or listening-qualified EQ. R3 actual stress: 25,920,000 frames, 270,000 callbacks, one Ember wall deadline exceedance (3.3649 ms at 96k/128); do not infer its cause. Native R4 qualification pending.

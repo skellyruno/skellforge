@@ -34,3 +34,29 @@ class CatalogContracts(unittest.TestCase):
         self.assertEqual(physical('ghost',0,1.),200.)
         self.assertEqual(physical('strike',0,.5),0.)
         self.assertEqual(physical('ember',0,1.),5.)
+
+    def test_protect_r3_capsules(self):
+        import hashlib
+        expected={
+            'ember':'114073a0ee4c94e2335a528fa0f729f93c37bcfcb39aa63fbc36b4c4c43fc902',
+            'strike':'35c8aa0cf193f5f159d48ba8257622638caeb0655da5b8af0dea1bb08a7eea8f',
+            'ghost':'2ea076f139a0532c43888ce3aa3ee8fa93e33722d344ed1b8ca6f3e6ad2fed17',
+        }
+        for key,digest in expected.items():
+            self.assertEqual(hashlib.sha256(session(key).capsule()).hexdigest(),digest,key)
+
+    def test_veil_bell(self):
+        s=session('veil')
+        for rate in (44100,48000,96000,192000):
+            center=1000.;freq=(center-100.)/7900.
+            n=int(rate*.12)
+            x=[.1*math.sin(2*math.pi*center*i/rate) for i in range(n)]
+            def db(y):
+                a=x[n//2:];b=y[n//2:]
+                return 10*math.log10(math.fsum(v*v for v in b)/math.fsum(v*v for v in a))
+            for p,g in ((0.,-12.),(.5,0.),(1.,12.)):
+                y=reference(s.program,x,(freq,.5,p,1.),rate=rate)
+                self.assertAlmostEqual(db(y),g,delta=.05)
+            for params in ((freq,.5,.5,1.),(freq,.5,1.,0.)):
+                y=reference(s.program,x,params,rate=rate)
+                self.assertLess(max(abs(a-b) for a,b in zip(x,y)),1e-12)
