@@ -1,0 +1,50 @@
+name: Forge Studio Windows executable
+on:
+  pull_request:
+    paths:
+      - 'skellforge/**'
+      - 'tools/package_studio_windows.py'
+      - 'tools/studio_launcher.cpp'
+      - '.github/workflows/forge-studio-windows.yml'
+concurrency:
+  group: forge-studio-windows-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  windows-studio:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - name: Check installed Windows toolchain and Tk
+        run: |
+          python -c "import sys,tkinter; print(sys.version,sys.base_prefix,tkinter.TkVersion)"
+          cmake --version
+      - name: Build and qualify actual generated Windows DSP DLL
+        env:
+          FORGE_LOCAL_BUILD_TEST: '1'
+          FORGE_STUDIO_TEST: '1'
+        run: |
+          python -m unittest discover -s tests -p test_factory_qualify.py -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_studio_install.py -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_studio_instant_vst3.py -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_studio_native.py -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_studio_workbench.py -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_studio_visual.py -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Compare bundled instant runtime against separately generated DSP
+        env:
+          FORGE_INSTANT_TEST: '1'
+        run: python -m unittest discover -s tests -p test_factory_instant.py -v
+      - name: Package and launch actual Studio executable
+        run: python tools/package_studio_windows.py --out "dist/SkellForge Studio"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: SkellForge-Studio-Windows-x64-DEV
+          path: dist/SkellForge-Studio-Windows-x64-DEV.zip
+          if-no-files-found: error
+          retention-days: 30

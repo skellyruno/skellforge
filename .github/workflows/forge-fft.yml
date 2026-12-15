@@ -1,0 +1,108 @@
+name: Forge original streaming spectral programs
+on:
+  pull_request:
+    paths:
+      - 'skellforge/factory_spectral_program.py'
+      - 'skellforge/factory_unified_dsp.py'
+      - 'skellforge/factory_transfer_intelligence.py'
+      - 'skellforge/factory_engineering.py'
+      - 'skellforge/factory_generalization.py'
+      - 'skellforge/factory_failure_intelligence.py'
+      - 'skellforge/factory_capability_synthesis.py'
+      - 'skellforge/factory_capability_registry.py'
+      - 'skellforge/factory_abstraction.py'
+      - 'skellforge/factory_transformations.py'
+      - 'skellforge/factory_rational_transform.py'
+      - 'skellforge/factory_transformation_sequences.py'
+      - 'skellforge/factory_execution_intelligence.py'
+      - 'skellforge/factory_active_execution.py'
+      - 'skellforge/factory_experiment_intelligence.py'
+      - 'skellforge/factory_capability_evolution.py'
+      - 'tests/test_capability_evolution.py'
+      - 'tests/test_experiment_intelligence.py'
+      - 'tests/test_active_execution.py'
+      - 'tests/test_execution_intelligence.py'
+      - 'tests/test_transformation_sequences.py'
+      - 'tests/test_rational_transform.py'
+      - 'tests/test_transformations.py'
+      - 'tests/test_abstraction.py'
+      - 'tests/test_capability_synthesis.py'
+      - 'tests/generalization_oracles.py'
+      - 'tests/test_engineering.py'
+      - 'skellforge/factory_unified_product.py'
+      - 'tests/test_unified_product.py'
+      - 'tests/test_unified_dsp.py'
+      - 'skellforge/factory_spectral_discovery.py'
+      - 'skellforge/factory_recursive_intelligence.py'
+      - 'tests/test_recursive_intelligence.py'
+      - 'skellforge/factory_discovery_memory.py'
+      - 'skellforge/factory_signal_ir.py'
+      - 'tests/test_spectral_program.py'
+      - 'tests/test_spectral_cache.py'
+      - '.github/workflows/forge-fft.yml'
+concurrency:
+  group: forge-fft-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  fft:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+      - name: Compile native FFT and qualify original masks and independent target selection
+        env:
+          FORGE_FFT_TEST: '1'
+        run: python -m unittest discover -s tests -p test_spectral_program.py -v
+      - name: Benchmark cached static bin masks and independent magnitude-dependent processing
+        env:
+          FORGE_FFT_CACHE_TEST: '1'
+        run: python -m unittest discover -s tests -p test_spectral_cache.py -v
+
+      - name: Qualify unified native graph and whole-chain search
+        env:
+          FORGE_UNIFIED_TEST: '1'
+        run: python -m unittest discover -s tests -p test_unified_dsp.py -v
+
+      - name: Qualify description-to-native product, control events and state
+        env:
+          FORGE_PRODUCT_TEST: '1'
+        run: python -m unittest discover -s tests -p test_unified_product.py -v
+
+      - name: Verify recursive search-policy rejection and provenance
+        run: python -m unittest discover -s tests -p test_recursive_intelligence.py -v
+
+      - name: Qualify autonomous native research campaign and pitch analysis
+        env:
+          FORGE_ENGINEERING_TEST: '1'
+        run: python -m unittest discover -s tests -p test_engineering.py -v
+
+      - name: Verify synthesized capability contracts and analytic bounds
+        run: python -m unittest discover -s tests -p test_capability_synthesis.py -v
+
+      - name: Verify recurrent automatic differentiation and exact normalization
+        run: python -m unittest discover -s tests -p test_abstraction.py -v
+
+      - name: Verify transformation contracts and minimal-order selection
+        run: python -m unittest discover -s tests -p test_transformations.py -v
+
+      - name: Verify exact rational algebra and safe rejection
+        run: python -m unittest discover -s tests -p test_rational_transform.py -v
+
+      - name: Verify recursive algebraic search and proof-chain bounds
+        run: python -m unittest discover -s tests -p test_transformation_sequences.py -v
+
+      - name: Verify learned execution model contracts
+        run: python -m unittest discover -s tests -p test_execution_intelligence.py -v
+
+      - name: Verify family-based execution uncertainty
+        run: python -m unittest discover -s tests -p test_active_execution.py -v
+
+      - name: Verify research capability-gap diagnostics
+        run: python -m unittest discover -s tests -p test_experiment_intelligence.py -v
+
+      - name: Verify failure-driven exact coefficient expansion contracts
+        run: python -m unittest discover -s tests -p test_capability_evolution.py -v

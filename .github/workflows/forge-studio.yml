@@ -1,0 +1,61 @@
+name: Forge Studio desktop qualification
+on:
+  pull_request:
+    paths:
+      - 'skellforge/studio_app.py'
+      - 'skellforge/studio_workbench.py'
+      - 'skellforge/studio_visual.py'
+      - 'tests/test_studio_visual.py'
+      - 'tests/test_studio_workbench.py'
+      - 'tests/studio_gui_capture.py'
+      - '.github/workflows/forge-studio.yml'
+concurrency:
+  group: forge-studio-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  studio:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+      - name: Provision required desktop test runtime if missing
+        run: |
+          if ! /usr/bin/python3 -c 'import tkinter; from PIL import ImageGrab' || ! command -v xvfb-run || ! command -v xauth; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends python3-tk python3-pil xvfb xauth
+          fi
+          /usr/bin/python3 -c 'import tkinter; from PIL import ImageGrab; print(tkinter.TkVersion)'
+      - name: Compile, audition and export through the Studio model
+        env:
+          FORGE_STUDIO_TEST: '1'
+        run: |
+          /usr/bin/python3 -m unittest discover -s tests -p test_studio_workbench.py -v
+          /usr/bin/python3 -m unittest discover -s tests -p test_studio_visual.py -v
+      - name: Preserve exact source for disconnected desktop QA
+        if: success() || failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: Forge-Studio-source-for-local-QA
+          path: |
+            skellforge/
+            !skellforge/**/__pycache__/**
+            tests/test_studio_workbench.py
+            tests/studio_gui_capture.py
+          if-no-files-found: error
+      - name: Actual desktop interaction and screenshot
+        env:
+          FORGE_STUDIO_CAPTURE: studio-desktop.png
+          FORGE_STUDIO_TEST: '1'
+        run: |
+          for py in /usr/bin/python3 python3; do
+            if "$py" -c "import tkinter; from PIL import ImageGrab"; then
+              exec xvfb-run -a -s "-screen 0 1280x900x24" "$py" -m unittest discover -s tests -p studio_gui_capture.py -v
+            fi
+          done
+          echo "No installed Tk runtime; desktop qualification requires disconnected local QA."
+          exit 1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Forge-Studio-actual-desktop
+          path: studio-*.png
+          if-no-files-found: error

@@ -1,0 +1,134 @@
+{
+  "schema": 1,
+  "product_uuid": "fcf02024-0d81-48a6-b01b-d07061c49850",
+  "variant": "native-dev",
+  "nodes": [
+    {
+      "id": "input",
+      "kind": "input",
+      "channels": 2
+    },
+    {
+      "id": "input-trim",
+      "kind": "gain",
+      "channels": 2
+    },
+    {
+      "id": "dry-lane",
+      "kind": "gain",
+      "channels": 2
+    },
+    {
+      "id": "warm-filter",
+      "kind": "lowpass",
+      "channels": 2
+    },
+    {
+      "id": "warm-drive",
+      "kind": "saturate",
+      "channels": 2
+    },
+    {
+      "id": "warm-level",
+      "kind": "gain",
+      "channels": 2
+    },
+    {
+      "id": "bright-drive",
+      "kind": "saturate",
+      "channels": 2
+    },
+    {
+      "id": "bright-level",
+      "kind": "gain",
+      "channels": 2
+    },
+    {
+      "id": "sum",
+      "kind": "mix",
+      "channels": 2
+    },
+    {
+      "id": "output-trim",
+      "kind": "gain",
+      "channels": 2
+    },
+    {
+      "id": "output",
+      "kind": "output",
+      "channels": 2
+    }
+  ],
+  "edges": [
+    [
+      "input",
+      "input-trim"
+    ],
+    [
+      "input-trim",
+      "dry-lane"
+    ],
+    [
+      "input-trim",
+      "warm-filter"
+    ],
+    [
+      "warm-filter",
+      "warm-drive"
+    ],
+    [
+      "warm-drive",
+      "warm-level"
+    ],
+    [
+      "input-trim",
+      "bright-drive"
+    ],
+    [
+      "bright-drive",
+      "bright-level"
+    ],
+    [
+      "dry-lane",
+      "sum"
+    ],
+    [
+      "warm-level",
+      "sum"
+    ],
+    [
+      "bright-level",
+      "sum"
+    ],
+    [
+      "sum",
+      "output-trim"
+    ],
+    [
+      "output-trim",
+      "output"
+    ]
+  ],
+  "values": {
+    "input-trim": -3,
+    "dry-lane": 0,
+    "warm-filter": 3000,
+    "warm-drive": 2,
+    "warm-level": -6,
+    "bright-drive": 1.5,
+    "bright-level": -9,
+    "output-trim": -3
+  },
+  "presets": {
+    "warm-color": {
+      "warm-drive": 3,
+      "warm-level": 0,
+      "bright-level": -18
+    },
+    "clean-blend": {
+      "dry-lane": 6,
+      "warm-level": -18,
+      "bright-level": -18
+    }
+  }
+}

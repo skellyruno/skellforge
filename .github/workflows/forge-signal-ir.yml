@@ -1,0 +1,26 @@
+name: Forge native signal IR research
+on:
+  pull_request:
+    paths:
+      - 'skellforge/factory_signal_ir.py'
+      - 'skellforge/factory_nonlinear_discovery.py'
+      - 'tests/test_factory_signal_ir.py'
+      - 'tests/test_signal_rate.py'
+      - '.github/workflows/forge-signal-ir.yml'
+concurrency:
+  group: forge-signal-ir-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - name: Compile native interpreter and battle generated signal programs
+        env:
+          FORGE_SIGNAL_TEST: '1'
+        run: python -m unittest discover -s tests -p test_factory_signal_ir.py -v
+      - name: Compare rate-aware native filter and parameter-epoch hoisting
+        env:
+          FORGE_RATE_TEST: '1'
+        run: python -m unittest discover -s tests -p test_signal_rate.py -v

@@ -1,0 +1,75 @@
+{
+  "schema": 1,
+  "product_uuid": "3a54ce13-c271-42ca-b50e-5b9a623309c3",
+  "variant": "hybrid-dev",
+  "chain": [
+    {
+      "id": "tune",
+      "source": "reuse",
+      "kind": "pitch",
+      "values": {
+        "speed": 15,
+        "mix": 1
+      }
+    },
+    {
+      "id": "presence",
+      "source": "original",
+      "kind": "bell-eq",
+      "candidate": "tpt",
+      "values": {
+        "frequency": 2500,
+        "gain": 2.5,
+        "q": 0.8
+      }
+    },
+    {
+      "id": "dynamics",
+      "source": "original",
+      "kind": "compressor",
+      "candidate": "peak-lut",
+      "values": {
+        "threshold": -24,
+        "ratio": 4,
+        "attack": 8,
+        "release": 110
+      }
+    },
+    {
+      "id": "color",
+      "source": "original",
+      "kind": "saturation",
+      "candidate": "adaa-cached",
+      "values": {
+        "drive": 1.7
+      }
+    },
+    {
+      "id": "ensemble",
+      "source": "reuse",
+      "kind": "chorus",
+      "values": {
+        "mix": 0.15
+      }
+    },
+    {
+      "id": "echo",
+      "source": "reuse",
+      "kind": "delay",
+      "values": {
+        "time": 120,
+        "feedback": 0.25,
+        "mix": 0.12
+      }
+    },
+    {
+      "id": "space",
+      "source": "reuse",
+      "kind": "reverb",
+      "values": {
+        "mix": 0.18,
+        "decay": 1.5
+      }
+    }
+  ]
+}

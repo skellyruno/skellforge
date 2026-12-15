@@ -1,0 +1,92 @@
+name: Forge original DSP algorithm battles
+on:
+  pull_request:
+    paths:
+      - 'skellforge/factory_lab.py'
+      - 'tests/test_factory_lab.py'
+      - 'skellforge/factory_temporal.py'
+      - 'tests/test_factory_temporal.py'
+      - 'skellforge/factory_search.py'
+      - 'tests/test_factory_search.py'
+      - 'tests/test_factory_original_chain.py'
+      - 'skellforge/factory_live.py'
+      - 'skellforge/factory_live_prompt.py'
+      - 'tests/test_factory_live_prompt.py'
+      - 'tests/test_factory_live_optimized.py'
+      - 'skellforge/factory_fusion.py'
+      - 'skellforge/factory_simd.py'
+      - 'skellforge/factory_opt_gate.py'
+      - 'tests/test_factory_fusion.py'
+      - '.github/workflows/forge-lab.yml'
+concurrency:
+  group: forge-lab-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  compiled-battle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          repository: skellyruno/skellcore-vst-template
+          ref: 6d3fd06b82225ab8f831510b7e46e7349526bcc6
+          path: references/skellcore
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Qualify text-generated adjustable original DSP
+        env:
+          FORGE_LIVE_TEST: '1'
+        run: |
+          python -m unittest discover -s tests -p test_factory_live_prompt.py -v
+          python -m unittest discover -s tests -p test_factory_live_optimized.py -v
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Forge-adjustable-DSP-optimization-report
+          path: forge-live-report.json
+          if-no-files-found: error
+      - name: Qualify exact graph fusion and stateless hardware specialization
+        env:
+          FORGE_FUSION_REPORT: forge-fusion-report.json
+        run: python -m unittest discover -s tests -p test_factory_fusion.py -v
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Forge-fusion-and-SIMD-report
+          path: forge-fusion-report.json
+          if-no-files-found: error
+      - name: Compile and compare original algorithms and existing reference
+        env:
+          SKELLCORE_SOURCE: ${{ github.workspace }}/references/skellcore
+          FORGE_LAB_REPORT: forge-lab-report.json
+        run: python -m unittest discover -s tests -p test_factory_lab.py -v
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Forge-original-DSP-battle-report
+          path: forge-lab-report.json
+          if-no-files-found: error
+      - name: Qualify independent temporal and pitch kernels
+        env:
+          FORGE_TEMPORAL_REPORT: forge-temporal-report.json
+        run: python -m unittest discover -s tests -p test_factory_temporal.py -v
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Forge-temporal-research-report
+          path: forge-temporal-report.json
+          if-no-files-found: error
+      - name: Search compressor table widths
+        env:
+          FORGE_SEARCH_REPORT: forge-search-report.json
+        run: python -m unittest discover -s tests -p test_factory_search.py -v
+      - name: Qualify independent chain
+        if: success() || failure()
+        env:
+          FORGE_SEARCH_REPORT: forge-search-report.json
+        run: python -m unittest discover -s tests -p test_factory_original_chain.py -v
+      - uses: actions/upload-artifact@v7
+        if: success() || failure()
+        with:
+          name: Forge-automatic-optimization-report
+          path: forge-search-report.json
+          if-no-files-found: error

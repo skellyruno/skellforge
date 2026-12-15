@@ -624,6 +624,7 @@ def parser() -> argparse.ArgumentParser:
     audit = sub.add_parser("audit", help="Read-only audit of an existing JUCE plugin")
     audit.add_argument("project", type=Path)
     audit.add_argument("--json", action="store_true", help="Print machine-readable report")
+    sub.add_parser("studio", help="Open the modern prompt Studio desktop workbench")
     sub.add_parser("doctor", help="Display environment and dependency status")
     return p
 
@@ -635,7 +636,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     args = parser().parse_args(argv)
     try:
-        if args.action == "new":
+        if args.action == "studio":
+            from .studio_app import main as studio_main
+            studio_main()
+        elif args.action == "new":
             path = create_project(args.name, args.destination, args.code,
                                   args.core_rev, args.core_repo)
             print(f"Created: {path}")
