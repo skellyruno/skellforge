@@ -149,3 +149,38 @@ extern "C" double forge_measure(void* h,unsigned blocks) noexcept {
                       'accepted',result['accepted_sha256'],flush=True)
             print('UNSEEN suite summary',sum(r['promoted'] for r in results),'promoted',
                   sum(r['solved'] for r in results),'under absolute error limit; grammar',fingerprint,flush=True)
+            # Repair an unsolved frozen problem without seeing its source or
+            # reusing spent fixtures. New broadband probe is authored in the
+            # independent oracle module; no task labels reach the solver.
+            from skellforge.factory_failure_intelligence import diagnose,qualify_extension
+            from generalization_oracles import broadband_echo
+            # Last task was fractional echo; the preceding V38 plan is frozen.
+            failure=results[-1]
+            self.assertFalse(failure['solved'])
+            repair=diagnose(render,measure,frozen,failure,[broadband_echo(48000,1941,.72)])
+            self.assertEqual(repair['plan']['hypothesis'],'missing-delayed-waveform')
+            self.assertEqual(repair['plan']['selected']['family'],'delayed-waveform')
+            held=[broadband_echo(44100,7431,.61),broadband_echo(96000,8532,.86)]
+            repaired=qualify_extension(render,measure,repair,held,ledger=ledger)
+            self.assertTrue(repaired['promoted'],repaired)
+            self.assertTrue(repaired['solved'],repaired)
+            self.assertLess(max(repaired['accepted_errors']),.01)
+            self.assertTrue(repaired['adversarial_pass'])
+            with self.assertRaisesRegex(ValueError,'spent'):
+                qualify_extension(render,measure,repair,held,ledger=HoldoutLedger(tmp))
+            with self.assertRaisesRegex(ValueError,'Previously used'):
+                diagnose(render,measure,frozen,failure,training)
+            # Negative control: pure instantaneous polynomial. Delay must not
+            # be exposed solely because a prior task failed.
+            rate,x,_=broadband_echo(48000,5551,.7)
+            control=diagnose(render,measure,frozen,failure,[(rate,x,[.6*v+.2*v*v for v in x])])
+            self.assertEqual(control['plan']['hypothesis'],'delay-not-supported-by-fit')
+            self.assertTrue(all(r['family']!='delayed-waveform' for r in control['plan']['trials']))
+            key=Knowledge(Path(tmp)/'research').append({'release_qualified':False,'result':failure})
+            child=Knowledge(Path(tmp)/'research').append({'release_qualified':False,'plan':repair,'result':repaired},(key,))
+            self.assertIn(key,Knowledge(Path(tmp)/'research').read()[child]['parents'])
+            print('PASS failure-driven native extension',repair['plan']['hypothesis'],
+                  'offline attempts',repair['plan']['offline_delay_attempts'],'native candidates',repair['plan']['native_candidates'],
+                  'delay seconds',repair['plan']['selected']['delay_seconds'],
+                  'prior',repaired['prior_errors'],'comparator',repaired['memoryless_comparator_errors'],
+                  'accepted',repaired['accepted_errors'],'hash',repaired['accepted_sha256'],flush=True)

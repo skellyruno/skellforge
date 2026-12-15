@@ -30,3 +30,16 @@ def fixture(task,rate,phase,period,amplitude):
         else:raise ValueError('Unknown benchmark task')
         y.append(target)
     return rate,x,y
+
+def broadband_echo(rate,seed,amplitude):
+    """Fresh persistent excitation for the same echo target; no target hints."""
+    import random
+    rng=random.Random(seed);x=[];y=[]
+    lag=rate*.00735;whole=int(lag);fraction=lag-whole
+    for i in range(6000):
+        v=amplitude*(.6*rng.uniform(-1,1)+.4*math.sin(2*math.pi*(170*i/rate+80*(i/rate)**2)))
+        x.append(v);j=i-whole
+        d=(1-fraction)*x[j] if j>=0 else 0.
+        if j>=1:d+=fraction*x[j-1]
+        y.append(.62*v+.38*d)
+    return rate,x,y

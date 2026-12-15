@@ -41,7 +41,8 @@ def _fixtures(rows,prior=()):
     for rate,x,y in rows:
         x,y=tuple(x),tuple(y)
         if (not math.isfinite(rate) or not 8000<=rate<=192000 or not 512<=len(x)<=48000 or len(x)!=len(y)
-            or not any(x) or any(not math.isfinite(v) or abs(v)>1 for v in x+y)):
+            or not any(x) or any(not math.isfinite(v) or abs(v)>1 for v in x)
+            or any(not math.isfinite(v) or abs(v)>2 for v in y)):
             raise ValueError('Invalid black-box fixture')
         h=input_digest(x)
         if h in seen:raise ValueError('Previously used input')
