@@ -325,3 +325,27 @@ class Compiled(unittest.TestCase):
             finally:d.forge_signal_capsule_destroy(bh);opt.forge_signal_capsule_destroy(oh)
         print('PASS shared stereo schedule',equivalent,'bit-identical output/state cases; timings',timings,
               'performance_gate',all(v['ratio']<=.95 for v in timings),flush=True)
+        # Native audio quality research: new seeds and rates, separate from
+        # the earlier rejected R9 makeup proposal. No retuning on holdout.
+        from skellforge.factory_audio_quality import propose_makeup,qualify_makeup,tone_metrics
+        def short_fixture(rate,seed):
+            rr,l,r=fixture(rate,seed)
+            return rr,l[:2048],r[:2048]
+        def makeup_render(db,rate,l,r,p):
+            return render_adaptive('peak-fixed',db,rate,l,r,p)
+        mp=propose_makeup(makeup_render,[short_fixture(48000,43),short_fixture(48000,47)],(.75,.2,.3,.1))
+        mq=qualify_makeup(makeup_render,mp,[short_fixture(44100,53),short_fixture(96000,59)])
+        print('PASS intersample-aware native makeup campaign',mp,'result',mq,flush=True)
+        def nonlinear_render(rate,x,drive):
+            s=lambda:SignalSession('out=tanh(x*(1+4*p0))')
+            a,_=render_soft(rate,x,[0.]*len(x),((drive-1)/4,0.,0.,0.),make_session=s)
+            return a
+        development=[(48000,71,.9,4.5),(48000,63,.8,3.5)]
+        trial={factor:[tone_metrics(nonlinear_render,*row,factor) for row in development] for factor in (1,2,4)}
+        selected=min(trial,key=lambda factor:(max(v['reference_error_db'] for v in trial[factor]),factor))
+        unseen=[(44100,89,.85,4.2),(48000,97,.73,4.8)]
+        comparison=[{'baseline':tone_metrics(nonlinear_render,*row,1),'candidate':tone_metrics(nonlinear_render,*row,selected)} for row in unseen]
+        passed=selected!=1 and all(v['candidate']['reference_error_db']<v['baseline']['reference_error_db']-5 and
+            v['candidate']['out_of_harmonic_energy_db']<v['baseline']['out_of_harmonic_energy_db']-5 for v in comparison)
+        print('PASS offline nonlinear alias investigation',trial,'selected factor',selected,'holdout',comparison,
+              'quality_gate',passed,'release_qualified',False,flush=True)
