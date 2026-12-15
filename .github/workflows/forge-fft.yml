@@ -13,6 +13,8 @@ on:
       - 'skellforge/factory_abstraction.py'
       - 'skellforge/factory_transformations.py'
       - 'skellforge/factory_rational_transform.py'
+      - 'skellforge/factory_transformation_sequences.py'
+      - 'tests/test_transformation_sequences.py'
       - 'tests/test_rational_transform.py'
       - 'tests/test_transformations.py'
       - 'tests/test_abstraction.py'
@@ -81,3 +83,6 @@ jobs:
 
       - name: Verify exact rational algebra and safe rejection
         run: python -m unittest discover -s tests -p test_rational_transform.py -v
+
+      - name: Verify recursive algebraic search and proof-chain bounds
+        run: python -m unittest discover -s tests -p test_transformation_sequences.py -v

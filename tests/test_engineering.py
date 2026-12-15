@@ -362,3 +362,23 @@ extern "C" double forge_measure(void* h,unsigned blocks) noexcept {
                     'registers',result_fusion['baseline']['registers'],result_fusion['challenger']['registers'],
                     'native error',result_fusion['native_difference'],'reference',result_fusion['reference_difference'],
                     'promoted',result_fusion['promoted'],'timing',result_fusion['timing'],flush=True)
+            # Four-stage cascade: full fusion exceeds the supported feedback
+            # order. Adjacent reductions can yield a two-step architecture.
+            from skellforge.factory_transformation_sequences import discover as discover_sequence,qualify_sequence
+            ds=[Recurrence((.25,),(.125,)).descriptor() for _ in range(4)]
+            seq=discover_sequence(ds,measure)
+            self.assertTrue(any(len(t['node']['steps'])>=2 for t in seq['plan']['trials']))
+            seq_result=qualify_sequence(render,measure,seq,[probe(44100,6530),probe(96000,6531)],ledger=ledger)
+            self.assertTrue(seq_result['selected_equivalent'],seq_result)
+            self.assertTrue(seq_result['one_step_equivalent'])
+            self.assertEqual(seq_result['semantic_cases'],16)
+            self.assertLessEqual(max(seq_result['native_differences'].values()),1e-10)
+            kk=reopened.append({'release_qualified':False,'plan':seq,'result':seq_result})
+            self.assertIn(kk,reopened.read())
+            print('PASS recursive transformation sequence','candidates',seq['plan']['candidate_count'],
+                  'attempts',seq['plan']['attempts'],'selected steps',len(seq['plan']['selected']['steps']),
+                  'one step stages',seq['plan']['one_step']['row']['stage_count'],
+                  'accepted stages',seq_result['accepted']['row']['stage_count'],
+                  'multi step win',seq_result['multi_step_win'],'semantic cases',seq_result['semantic_cases'],
+                  'native errors',seq_result['native_differences'],
+                  'timing',seq_result['timing'],'vs one step',seq_result['selected_vs_one_step'],flush=True)

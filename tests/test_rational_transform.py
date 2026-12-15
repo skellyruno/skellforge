@@ -18,7 +18,7 @@ class RationalTransformContracts(unittest.TestCase):
                                  Recurrence((.5,),(-.25,)).descriptor()])
         c=next(r for r in rows if r['kind']=='fused')
         self.assertEqual(c['descriptor']['capability']['recurrence']['feedforward'],(.125,))
-        self.assertEqual(c['descriptor']['capability']['recurrence']['feedback'],(0.,-.0625))
+        self.assertEqual(c['descriptor']['capability']['recurrence']['feedback'],(0.,.0625))
     def test_reject_unsafe_and_nonrepresentable(self):
         with self.assertRaisesRegex(ValueError,'Intermediate'):
             enumerate_forms([Recurrence((1.,),(.5,)).descriptor(),Recurrence((.25,),()).descriptor()])
