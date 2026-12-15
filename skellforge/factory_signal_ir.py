@@ -10,7 +10,7 @@ import re
 import struct
 import zlib
 
-OPS=('const','input','param','state','add','sub','mul','div','neg','abs','min','max','tanh','sqrt','dt','exp')
+OPS=('const','input','param','state','add','sub','mul','div','neg','abs','min','max','tanh','sqrt','dt','exp','delay')
 LIMIT=96
 RECORD=struct.Struct('<BBBBd')
 HEADER=struct.Struct('<8sBB4B2x')
@@ -33,7 +33,7 @@ def evaluate(op,a,b=0.):
     return clean(v)
 class Compiler:
     def __init__(self,optimize):
-        self.optimize=optimize;self.code=[];self.seen={}
+        self.optimize=optimize;self.code=[];self.seen={};self.locals={}
     def add(self,op,a=0,b=0,slot=0,imm=0.):
         if self.optimize and op in ('add','sub','mul','div','neg','abs','min','max'):
             x=self.code[a]
@@ -53,6 +53,7 @@ class Compiler:
             if not -32<=v<=32 or not math.isfinite(v):raise ValueError('Invalid constant')
             return self.add('const',imm=clean(float(v)))
         if isinstance(node,ast.Name):
+            if node.id in self.locals:return self.locals[node.id]
             if node.id=='x':return self.add('input')
             if node.id=='dt':return self.add('dt')
             if re.fullmatch('[ps][0-3]',node.id):
@@ -64,19 +65,22 @@ class Compiler:
         if isinstance(node,ast.Call) and isinstance(node.func,ast.Name) and not node.keywords:
             name=node.func.id
             if name in ('abs','tanh','sqrt','exp') and len(node.args)==1:return self.add(name,child(node.args[0]))
-            if name in ('min','max') and len(node.args)==2:return self.add(name,child(node.args[0]),child(node.args[1]))
+            if name in ('min','max','delay') and len(node.args)==2:return self.add(name,child(node.args[0]),child(node.args[1]))
         raise ValueError('Unsupported signal expression: '+type(node).__name__)
 
 def compile_signal(text,*,optimize=True):
     if not isinstance(text,str) or len(text)>8192:raise ValueError('Invalid program length')
     try:tree=ast.parse(text,mode='exec')
     except (SyntaxError,RecursionError) as exc:raise ValueError('Invalid signal program') from exc
-    if not 1<=len(tree.body)<=5:raise ValueError('Expected out and optional s0..s3 assignments')
+    if not 1<=len(tree.body)<=21:raise ValueError('Expected out, optional s0..s3 and up to sixteen local t0..t15 assignments')
     c=Compiler(optimize);outputs={}
     for stmt in tree.body:
         if not isinstance(stmt,ast.Assign) or len(stmt.targets)!=1 or not isinstance(stmt.targets[0],ast.Name):
             raise ValueError('Expected a single assignment')
         name=stmt.targets[0].id
+        if re.fullmatch(r't(?:[0-9]|1[0-5])',name):
+            if name in c.locals:raise ValueError('Local is single-assignment: '+name)
+            c.locals[name]=c.expression(stmt.value);continue
         if name not in ('out','s0','s1','s2','s3') or name in outputs:raise ValueError('Invalid or repeated output')
         outputs[name]=c.expression(stmt.value)
     if 'out' not in outputs:raise ValueError('Missing output')
@@ -87,16 +91,18 @@ def compile_signal(text,*,optimize=True):
             if i in reachable:return
             reachable.add(i);op,a,b,_,_=c.code[i]
             if op>=4 and op!=14:visit(a)
-            if OPS[op] in ('add','sub','mul','div','min','max'):visit(b)
+            if OPS[op] in ('add','sub','mul','div','min','max','delay'):visit(b)
         for i in outputs.values():visit(i)
         remap={old:new for new,old in enumerate(sorted(reachable))}
         code=[]
         for i in sorted(reachable):
             op,a,b,slot,imm=c.code[i]
-            code.append((op,remap[a] if op>=4 and op!=14 else 0,remap[b] if OPS[op] in ('add','sub','mul','div','min','max') else 0,slot,imm))
+            code.append((op,remap[a] if op>=4 and op!=14 else 0,remap[b] if OPS[op] in ('add','sub','mul','div','min','max','delay') else 0,slot,imm))
         outputs={k:remap[v] for k,v in outputs.items()}
     else:code=c.code
-    magic=b'SKSIG002' if any(r[0]>=14 for r in code) else b'SKSIG001'
+    delays=sum(r[0]==16 for r in code)
+    if delays>4:raise ValueError('Signal program supports at most four delay lines')
+    magic=b'SKSIG003' if delays else b'SKSIG002' if any(r[0]>=14 for r in code) else b'SKSIG001'
     data=HEADER.pack(magic,len(code),outputs['out'],*(outputs.get('s'+str(i),NO) for i in range(4)))+b''.join(RECORD.pack(*r) for r in code)
     return data+struct.pack('<I',zlib.crc32(data)&0xffffffff)
 
@@ -106,14 +112,22 @@ def reference(program,samples,params=(0.,0.,0.,0.),*,rate=48000.):
     _,n,out,*updates=HEADER.unpack_from(program)
     records=[RECORD.unpack_from(program,HEADER.size+i*RECORD.size) for i in range(n)]
     state=[0.]*4;result=[]
+    # Independent reference uses linear history instead of a ring buffer.
+    histories={i:[] for i,r in enumerate(records) if r[0]==16}
     for x in samples:
         values=[]
-        for op,a,b,slot,imm in records:
+        for i,(op,a,b,slot,imm) in enumerate(records):
             if op==0:v=imm
             elif op==1:v=clean(x)
             elif op==2:v=clean(params[slot])
             elif op==3:v=state[slot]
             elif op==14:v=1./rate
+            elif op==16:
+                history=histories[i];lag=min(.25*rate,max(1.,values[b]/(1./rate)))
+                whole=int(lag);fraction=lag-whole
+                newer=history[-whole] if whole<=len(history) else 0.
+                older=history[-whole-1] if whole+1<=len(history) else 0.
+                v=clean(newer+(older-newer)*fraction);history.append(values[a])
             else:v=evaluate(OPS[op],values[a],values[b] if b<len(values) else 0.)
             values.append(v)
         result.append(values[out]);state=[state[i] if k==NO else values[k] for i,k in enumerate(updates)]
@@ -159,9 +173,25 @@ RUNTIME=r'''
 #include <cstring>
 #include <limits>
 #include <new>
+#include <vector>
+#include <utility>
 namespace {
 constexpr unsigned limit=96,no=255;
 struct Op{unsigned op,a,b,slot;double imm;};
+struct Delay {
+    std::array<std::vector<double>,2> samples;
+    std::array<std::size_t,2> cursor{};
+    void prepare(std::size_t size){for(auto& plane:samples)plane.assign(size,0.);}
+    double tick(double input,double seconds,double dt,unsigned ch)noexcept{
+        auto& plane=samples[ch];auto& pos=cursor[ch];const auto size=plane.size();
+        const double lag=std::clamp(seconds/dt,1.,.25/dt);
+        const auto whole=static_cast<std::size_t>(lag);const double frac=lag-static_cast<double>(whole);
+        const auto newer=pos>=whole?pos-whole:pos+size-whole;
+        const auto older=newer?newer-1:size-1;
+        const double output=plane[newer]+(plane[older]-plane[newer])*frac;
+        plane[pos]=input;if(++pos==size)pos=0;return output;
+    }
+};
 struct Program{
     std::array<Op,limit> code{};unsigned n=0,out=0;
     std::array<unsigned,4> updates{};
@@ -171,7 +201,9 @@ struct Program{
     std::array<double,limit> registers{};
     std::array<bool,limit> invariant{};
     std::array<unsigned,limit> dynamic{};
-    unsigned dynamicCount=0;
+    unsigned dynamicCount=0,delayCount=0;
+    std::array<unsigned,limit> delayIndex{};
+    std::array<Delay,4> delays;
 };
 double clean(double x)noexcept{return std::isfinite(x)&&std::abs(x)>=1e-30?std::clamp(x,-32.,32.):0.;}
 std::uint32_t crc(const unsigned char* p,std::size_t n)noexcept{
@@ -179,20 +211,21 @@ std::uint32_t crc(const unsigned char* p,std::size_t n)noexcept{
 }
 std::uint32_t u32(const unsigned char* p)noexcept{return std::uint32_t(p[0])|(std::uint32_t(p[1])<<8)|(std::uint32_t(p[2])<<16)|(std::uint32_t(p[3])<<24);}
 double f64(const unsigned char* p)noexcept{std::uint64_t b=0;for(unsigned i=0;i<8;++i)b|=std::uint64_t(p[i])<<(8*i);double x;std::memcpy(&x,&b,8);return x;}
-bool binary(unsigned op)noexcept{return (op>=4&&op<=7)||op==10||op==11;}
+bool binary(unsigned op)noexcept{return (op>=4&&op<=7)||op==10||op==11||op==16;}
 bool decode(Program& p,const unsigned char* data,std::size_t bytes)noexcept{
-    if(!data||bytes<32||bytes>16+12*limit+4||(std::memcmp(data,"SKSIG001",8)!=0&&std::memcmp(data,"SKSIG002",8)!=0)||crc(data,bytes-4)!=u32(data+bytes-4))return false;
-    const bool extended=std::memcmp(data,"SKSIG002",8)==0;
+    if(!data||bytes<32||bytes>16+12*limit+4||(std::memcmp(data,"SKSIG001",8)!=0&&std::memcmp(data,"SKSIG002",8)!=0&&std::memcmp(data,"SKSIG003",8)!=0)||crc(data,bytes-4)!=u32(data+bytes-4))return false;
+    const unsigned maxOp=std::memcmp(data,"SKSIG003",8)==0?16u:std::memcmp(data,"SKSIG002",8)==0?15u:13u;
     p.n=data[8];p.out=data[9];if(!p.n||p.n>limit||p.out>=p.n||bytes!=16+12*p.n+4||data[14]||data[15])return false;
     for(unsigned i=0;i<4;++i){p.updates[i]=data[10+i];if(p.updates[i]!=no&&p.updates[i]>=p.n)return false;}
     for(unsigned i=0;i<p.n;++i){
         const auto* q=data+16+12*i;Op v{q[0],q[1],q[2],q[3],f64(q+4)};
-        if(v.op>(extended?15u:13u)||!std::isfinite(v.imm))return false;
+        if(v.op>maxOp||!std::isfinite(v.imm))return false;
         if(v.op==0){if(v.a||v.b||v.slot||v.imm!=clean(v.imm))return false;}
         else if(v.op<=3||v.op==14){if(v.a||v.b||v.imm!=0.||v.slot>3||((v.op==1||v.op==14)&&v.slot))return false;}
         else if(v.a>=i||v.slot||v.imm!=0.||(binary(v.op)?v.b>=i:v.b!=0))return false;
+        if(v.op==16){if(p.delayCount>=p.delays.size())return false;p.delayIndex[i]=p.delayCount++;}
         p.code[i]=v;
-        p.invariant[i]=v.op==0||v.op==2||v.op==14||(v.op>=4&&v.op!=14&&p.invariant[v.a]&&(!binary(v.op)||p.invariant[v.b]));
+        p.invariant[i]=v.op==0||v.op==2||v.op==14||(v.op>=4&&v.op!=14&&v.op!=16&&p.invariant[v.a]&&(!binary(v.op)||p.invariant[v.b]));
         if(!p.invariant[i])p.dynamic[p.dynamicCount++]=i;
     }
     return true;
@@ -209,6 +242,7 @@ double instruction(Program& p,unsigned i,double x,unsigned channel)noexcept{
         case 10:z=std::min(v[r.a],v[r.b]);break;case 11:z=std::max(v[r.a],v[r.b]);break;
         case 12:z=std::tanh(v[r.a]);break;case 13:z=std::sqrt(std::max(0.,v[r.a]));break;
         case 14:z=p.dt;break;case 15:z=std::exp(v[r.a]);break;
+        case 16:z=p.delays[p.delayIndex[i]].tick(v[r.a],v[r.b],p.dt,channel);break;
     }
     return clean(z);
 }
@@ -241,7 +275,12 @@ template<class T> int process(void* handle,const T*const* in,T*const* out,std::s
 }
 extern "C" void* forge_signal_create_at_rate(double rate,const unsigned char* data,std::size_t bytes)noexcept{
     if(!std::isfinite(rate)||rate<8000.||rate>192000.)return nullptr;
-    Program p;if(!decode(p,data,bytes))return nullptr;p.dt=1./rate;refresh(p);return new(std::nothrow)Program(p);
+    try{
+        Program p;if(!decode(p,data,bytes))return nullptr;p.dt=1./rate;
+        const auto size=static_cast<std::size_t>(std::ceil(.25/p.dt))+2;
+        for(unsigned i=0;i<p.delayCount;++i)p.delays[i].prepare(size);
+        refresh(p);return new(std::nothrow)Program(std::move(p));
+    }catch(...){return nullptr;}
 }
 extern "C" void* forge_signal_create(const unsigned char* data,std::size_t bytes)noexcept{
     return forge_signal_create_at_rate(48000.,data,bytes);

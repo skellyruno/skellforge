@@ -50,6 +50,13 @@ def design(prompt):
         elif m:=re.fullmatch(r'(?:soft clip|softclip|saturate) with drive '+NUM+r'(?:x)?',part):
             gain=param('Drive',float(m[1]),1.,8.,'x')
             current=f'(tanh({current}*{gain})/tanh({gain}))';stages.append('normalized soft clip')
+        elif m:=re.fullmatch(r'delay by '+NUM+r' ms',part):
+            delay=param('Delay',float(m[1]),1.,250.,'ms',.001)
+            current=f'delay({current},{delay})';stages.append('fractional delay')
+        elif m:=re.fullmatch(r'echo after '+NUM+r' ms at '+NUM+r'% wet',part):
+            delay=param('Delay',float(m[1]),1.,250.,'ms',.001)
+            wet=param('Wet mix',float(m[2]),0.,100.,'%',.01)
+            current=f'({current}*(1-{wet})+delay({current},{delay})*{wet})';stages.append('single-tap echo')
         elif m:=re.fullmatch(r'gain '+NUM+r'(?:x)?',part):
             gain=param('Gain',float(m[1]),0.,2.,'x')
             current=f'({current}*{gain})';stages.append('gain')
@@ -65,7 +72,7 @@ def design(prompt):
             mix=param('Dry mix',float(m[1]),0.,100.,'%',.01)
             current=f'({current}*(1-{mix})+x*{mix})';stages.append('parallel dry mix')
         else:
-            raise ValueError('Unsupported design clause: '+part[:100]+'. Try smooth over 12 ms, highpass at 10 ms, soft clip with drive 3, gain 0.8x, level control above 0.4 with response 15 ms, or blend 25% dry.')
+            raise ValueError('Unsupported design clause: '+part[:100]+'. Try smooth over 12 ms, highpass at 10 ms, soft clip with drive 3, gain 0.8x, level control above 0.4 with response 15 ms, delay by 80 ms, echo after 100 ms at 30% wet, or blend 25% dry.')
     # Persist presentation hints in comments, not executable bytecode or the
     # VST3 identity. The native editor still uses stable P0…P3 labels.
     labels=tuple(controls)
@@ -84,6 +91,6 @@ def control_hints(source):
         if not m:return {}
         try:lo,hi=float(m[3]),float(m[4])
         except ValueError:return {}
-        if not 0<=lo<hi<=100:return {}
+        if not 0<=lo<hi<=250:return {}
         result[int(m[1])]=(m[2],lo,hi,m[5])
     return result
