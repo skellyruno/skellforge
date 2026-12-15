@@ -14,6 +14,8 @@ on:
       - 'skellforge/factory_transformations.py'
       - 'skellforge/factory_rational_transform.py'
       - 'skellforge/factory_transformation_sequences.py'
+      - 'skellforge/factory_execution_intelligence.py'
+      - 'tests/test_execution_intelligence.py'
       - 'tests/test_transformation_sequences.py'
       - 'tests/test_rational_transform.py'
       - 'tests/test_transformations.py'
@@ -86,3 +88,6 @@ jobs:
 
       - name: Verify recursive algebraic search and proof-chain bounds
         run: python -m unittest discover -s tests -p test_transformation_sequences.py -v
+
+      - name: Verify learned execution model contracts
+        run: python -m unittest discover -s tests -p test_execution_intelligence.py -v

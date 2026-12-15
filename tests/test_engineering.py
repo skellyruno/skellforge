@@ -382,3 +382,39 @@ extern "C" double forge_measure(void* h,unsigned blocks) noexcept {
                   'multi step win',seq_result['multi_step_win'],'semantic cases',seq_result['semantic_cases'],
                   'native errors',seq_result['native_differences'],
                   'timing',seq_result['timing'],'vs one step',seq_result['selected_vs_one_step'],flush=True)
+            # Learn costs from separate exact rational graph families.
+            # Freeze both limited-budget policies before exhaustive audit.
+            from skellforge.factory_execution_intelligence import train as train_cost,plan_budgeted,evaluate_ranking
+            import platform
+            identity='ci-prepared-native-v1:'+platform.platform()+':'+platform.processor()
+            def family(gain,feedback):
+                return [Recurrence((gain,), (feedback,)).descriptor() for _ in range(4)]
+            development=[family(.125,.125),family(.25,.25),family(.375,.125),
+                         family(.125,-.25)]
+            model=train_cost(development,measure,hardware_id=identity)
+            mk=reopened.append({'release_qualified':False,'model':model})
+            self.assertIn(mk,reopened.read())
+            audits=[]
+            for i,(gain,feedback) in enumerate(((.3125,.125),(.1875,-.125))):
+                target=family(gain,feedback)
+                learned=plan_budgeted(target,measure,model,hardware_id=identity,budget=2,policy='learned')
+                static=plan_budgeted(target,measure,model,hardware_id=identity,budget=2,policy='static')
+                self.assertEqual(learned['plan']['measured_candidates'],2)
+                self.assertEqual(static['plan']['measured_candidates'],2)
+                self.assertGreater(learned['plan']['unmeasured_candidates'],0)
+                exhaustive=discover_sequence(target,measure)
+                audit=evaluate_ranking(learned,static,exhaustive)
+                qualified=qualify_sequence(render,measure,learned,
+                    [probe(44100,6550+2*i),probe(96000,6551+2*i)],ledger=ledger)
+                self.assertTrue(qualified['selected_equivalent'],qualified)
+                self.assertTrue(qualified['one_step_equivalent'])
+                audits.append(audit)
+                k=reopened.append({'release_qualified':False,'plan':learned,'result':qualified,'audit':audit},(mk,))
+                self.assertIn(mk,reopened.read()[k]['parents'])
+                print('PASS learned execution budget',i,'observations',len(model['model']['observations']),
+                    'audit',audit,'promoted',qualified['promoted'],'multi-step',qualified['multi_step_win'],
+                    'native differences',qualified['native_differences'],flush=True)
+            with self.assertRaisesRegex(ValueError,'context mismatch'):
+                plan_budgeted(family(.3125,.125),measure,model,hardware_id=identity+'-different',budget=2)
+            with self.assertRaisesRegex(ValueError,'family reused'):
+                plan_budgeted(development[0],measure,model,hardware_id=identity,budget=2)
