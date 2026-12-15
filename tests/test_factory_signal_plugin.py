@@ -24,6 +24,12 @@ class Contracts(unittest.TestCase):
         self.assertEqual(len(s.preset()),64)
         self.assertEqual(s.capsule()[:8],b'SKFGSG01')
         with self.assertRaises(ValueError):s.set(id,float('inf'))
+        with tempfile.TemporaryDirectory() as tmp:
+            dest=Path(tmp)/'signal.zip';s.export(dest)
+            self.assertEqual(SignalSession.open(dest).capsule(),s.capsule())
+            with self.assertRaises(FileExistsError):s.export(dest)
+        from skellforge.studio_instant_vst3 import graph_contract
+        self.assertEqual(graph_contract(s)[2],s.capsule())
 @unittest.skipUnless(os.environ.get('FORGE_SIGNAL_CAPSULE_TEST'),'Dedicated native capsule qualification')
 class Compiled(unittest.TestCase):
     def test_native_automation_and_state(self):

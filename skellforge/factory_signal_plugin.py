@@ -29,6 +29,8 @@ class SignalSession:
                 for i,id in enumerate(ids)]
         contract={'schema':1,'product_uuid':product,'variant':VARIANT,'program_sha256':hashlib.sha256(program).hexdigest(),'parameters':params}
         fp=hashlib.sha256(json.dumps(contract,sort_keys=True,separators=(',',':'),allow_nan=False).encode()).hexdigest()
+        self.prompt='Equation: '+source
+        self.report=None
         self.spec={'schema':1,'product_uuid':product,'variant':VARIANT,'source':source,'defaults':list(defaults)}
         self.manifest=dict(contract,processor_fuid=p,controller_fuid=c,host_state_fingerprint=fp,host_state_bytes=64,
                            native_render_verified=False,program_registers=program[8])
@@ -46,6 +48,44 @@ class SignalSession:
                          bytes.fromhex(m['processor_fuid']),bytes.fromhex(m['controller_fuid']),bytes.fromhex(m['host_state_fingerprint']))
         data+=PARAMS.pack(*(x['id'] for x in p),*(x['default'] for x in p),*(self.values[x['id']] for x in p))+self.program
         return data+struct.pack('<I',zlib.crc32(data)&0xffffffff)
+    def export_instant(self,path):
+        from pathlib import Path
+        path=Path(path)
+        with path.open('xb') as f:f.write(self.capsule())
+        return path
+    def export(self,path):
+        import zipfile
+        from pathlib import Path
+        path=Path(path)
+        with zipfile.ZipFile(path,'x',zipfile.ZIP_DEFLATED) as z:
+            z.writestr('signal-session.json',json.dumps(self.spec,indent=2,allow_nan=False))
+            z.writestr('manifest.json',json.dumps(self.manifest,indent=2,allow_nan=False))
+            z.writestr('studio.forgepreset',self.preset())
+            z.writestr('instant.skellgraph',self.capsule())
+        return path
+    @classmethod
+    def open(cls,path):
+        import zipfile
+        from pathlib import Path
+        path=Path(path)
+        if path.stat().st_size>200000:raise ValueError('Oversize signal project')
+        with zipfile.ZipFile(path) as z:
+            names=z.namelist()
+            if len(names)!=len(set(names)) or set(names)!={'signal-session.json','manifest.json','studio.forgepreset','instant.skellgraph'}:
+                raise ValueError('Unexpected signal project entries')
+            def read(name,limit):
+                if z.getinfo(name).file_size>limit:raise ValueError('Oversize signal project field')
+                return z.read(name)
+            spec=json.loads(read('signal-session.json',16384))
+            if set(spec)!={'schema','product_uuid','variant','source','defaults'} or spec['schema']!=1 or spec['variant']!=VARIANT:
+                raise ValueError('Unsupported signal project')
+            session=cls(spec['source'],spec['product_uuid'],spec['defaults'])
+            if session.manifest!=json.loads(read('manifest.json',16384)):raise ValueError('Signal contract changed')
+            preset=read('studio.forgepreset',64)
+            if len(preset)!=64 or preset[:32]!=session.preset()[:32]:raise ValueError('Signal preset mismatch')
+            for id,v in zip(session.values,struct.unpack('<4d',preset[32:])):session.set(id,v)
+            if read('instant.skellgraph',1352)!=session.capsule():raise ValueError('Signal capsule differs')
+            return session
     def snapshot(self):
         s=SignalSession(self.spec['source'],self.spec['product_uuid'],self.spec['defaults'])
         for id,v in self.values.items():s.set(id,v)

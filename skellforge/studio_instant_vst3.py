@@ -27,6 +27,8 @@ def kit_root():
 def digest(data):return hashlib.sha256(data).hexdigest()
 
 def graph_contract(session):
+    from .factory_signal_plugin import SignalSession
+    if isinstance(session,SignalSession):return session.manifest,session.spec,session.capsule()
     if not compatible(session):raise ValueError('Instant export supports one to six original EQ, compressor and saturation stages')
     _,m,spec=compile_prompt(session.prompt,session.spec['product_uuid'],VARIANT)
     if m['parameters']!=session.manifest['parameters'] or m['host_state_fingerprint']!=session.manifest['host_state_fingerprint']:
@@ -38,7 +40,7 @@ def graph_contract(session):
 def verify_kit(root):
     root=Path(root).resolve()
     m=json.loads((root/'native-kit.json').read_text(encoding='utf-8'))
-    if m.get('schema')!=1 or m.get('abi')!='SKFGPK01' or set(m.get('files',{}))!=set(KIT_FILES):
+    if m.get('schema')!=1 or m.get('abi') not in ('SKFGPK01','SKFGPK01+SKFGSG01') or set(m.get('files',{}))!=set(KIT_FILES):
         raise ValueError('Unexpected Instant native kit')
     for name in KIT_FILES:
         p=root/name
@@ -76,7 +78,9 @@ def export(session,dest):
     if sys.platform!='win32':raise ValueError('Instant VST3 export requires Windows x64')
     kit=kit_root();km=verify_kit(kit)
     m,spec,pack=graph_contract(session)
-    name='Skell Forge '+session.spec['product_uuid'].replace('-','')[:12].upper()+' Instant DEV'
+    signal=pack[:8]==b'SKFGSG01'
+    if signal and km['abi']!='SKFGPK01+SKFGSG01':raise ValueError('Installed native kit does not support signal programs')
+    name='Skell Forge '+session.spec['product_uuid'].replace('-','')[:12].upper()+(' Signal DEV' if signal else ' Instant DEV')
     dest=Path(dest).resolve()
     if dest.exists():raise FileExistsError(dest)
     with tempfile.TemporaryDirectory(prefix='forge-instant-vst3-') as tmp:

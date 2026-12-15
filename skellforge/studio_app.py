@@ -12,6 +12,7 @@ import tempfile
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from .studio_workbench import Session,audition,VOCAL_PRODUCT
+from .factory_signal_plugin import SignalSession
 
 BG = "#090b0b"
 PANEL = "#141818"
@@ -82,6 +83,7 @@ class StudioApp:
         self.prompt.pack(side="left",fill="x",expand=True,padx=10,pady=10)
         self.create_btn=self.button(bar,"CREATE",self.create);self.create_btn.pack(side="left",padx=5)
         self.button(bar,"VOCAL RECIPE",lambda:self.create(True),color=RAISED,fg=GREEN).pack(side="left",padx=5)
+        self.button(bar,"EQUATION",self.equation_example,color=RAISED,fg=GREEN).pack(side="left",padx=5)
         self.button(bar,"OPEN",self.open_project,color=RAISED,fg=WHITE).pack(side="left",padx=(5,10))
         self.tabs=ttk.Notebook(self.root,style="Dark.TNotebook");self.tabs.pack(fill="both",expand=True,padx=20,pady=4)
         self.design=tk.Frame(self.tabs,bg=BG);self.build_tab=tk.Frame(self.tabs,bg=BG);self.audio=tk.Frame(self.tabs,bg=BG)
@@ -99,7 +101,7 @@ class StudioApp:
         self.modules.bind("<Configure>",lambda e:self.canvas.configure(scrollregion=self.canvas.bbox("all")))
         self.canvas.bind("<Configure>",lambda e:self.canvas.itemconfigure(self.window,width=e.width))
         self.label(self.build_tab,"LOCAL QUALIFICATION",color=GREEN,size=13,bold=True).pack(anchor="w",padx=16,pady=(18,6))
-        self.label(self.build_tab,"Original EQ / compressor / saturation. Uses installed MSVC + CMake on Windows, or GCC/Clang on Linux. Custom native export uses the selected pinned SkellNative and SDK checkouts.",color=MUTED,size=10,wraplength=900,justify="left").pack(anchor="w",padx=16)
+        self.label(self.build_tab,"Instant graphs and original equations export without a compiler. Advanced source builds use installed MSVC/CMake or GCC/Clang.",color=MUTED,size=10,wraplength=900,justify="left").pack(anchor="w",padx=16)
         self.build_btn=self.button(self.build_tab,"BUILD + OPTIMIZE",self.build);self.build_btn.pack(anchor="w",padx=16,pady=12)
         self.log=tk.Text(self.build_tab,bg=PANEL,fg=WHITE,relief="flat",font=("Consolas",10),state="disabled",wrap="word")
         self.log.pack(fill="both",expand=True,padx=16,pady=(0,12))
@@ -125,6 +127,11 @@ class StudioApp:
     def notify(self,msg,error=False):self.status.configure(text=msg,fg=RED if error else MUTED)
     def write(self,widget,msg):
         widget.configure(state="normal");widget.insert("end",msg+"\n");widget.see("end");widget.configure(state="disabled")
+    def equation_example(self):
+        if self.busy:return
+        self.prompt.delete(0,'end');self.prompt.insert(0,'Equation: out = tanh(x*(1+4*p0))*(1-p1)+x*p1')
+        self.prompt.focus_set()
+        self.notify('Edit the equation, then CREATE. x=input; p0..p3=controls; s0..s3=previous state.')
     def create(self,verified=False):
         if self.busy:return
         try:
@@ -133,7 +140,7 @@ class StudioApp:
             if self.session and not verified and self.session.prompt==prompt:
                 self.notify("This prompt is already open; adjust controls or export.");return
             if self.session and not messagebox.askyesno("New project","Replace this in-memory project? Export first to retain it.",parent=self.root):return
-            session=Session(prompt,product)
+            session=SignalSession(prompt.split(':',1)[1].strip()) if prompt.lower().startswith('equation:') else Session(prompt,product)
             self.stop_audio();self.latest_audio=None;self.session=session
             if verified:self.prompt.delete(0,"end");self.prompt.insert(0,prompt)
             self.draw_modules();self.tabs.select(self.design)
@@ -144,7 +151,9 @@ class StudioApp:
         path=filedialog.askopenfilename(filetypes=[("Forge project ZIP","*.zip")])
         if not path:return
         try:
-            session=Session.open(path)
+            import zipfile
+            with zipfile.ZipFile(path) as z:signal='signal-session.json' in z.namelist()
+            session=SignalSession.open(path) if signal else Session.open(path)
             if self.session and not messagebox.askyesno("Open project","Replace this in-memory project?",parent=self.root):return
             self.stop_audio();self.latest_audio=None;self.session=session
             self.prompt.delete(0,"end");self.prompt.insert(0,session.prompt)
@@ -154,9 +163,11 @@ class StudioApp:
     def draw_modules(self):
         for child in self.modules.winfo_children():child.destroy()
         m=self.session.manifest
-        self.summary.configure(text=f"{len(m['chain'])} stages   /   {len(m['parameters'])} live controls   /   {m['variant']}")
+        signal=isinstance(self.session,SignalSession)
+        self.summary.configure(text=f"{m['program_registers']} instructions / 4 live controls / ORIGINAL SIGNAL" if signal else f"{len(m['chain'])} stages   /   {len(m['parameters'])} live controls   /   {m['variant']}")
         lookup={p['id']:p for p in m['parameters']}
-        for i,module in enumerate(m['editor_contract']['module_order']):
+        modules=[{'family':'SIGNAL PROGRAM','source':'original equation','controls':[{'id':p['id'],'label':p['label']} for p in m['parameters']]}] if signal else m['editor_contract']['module_order']
+        for i,module in enumerate(modules):
             panel=tk.Frame(self.modules,bg=PANEL,highlightthickness=1,highlightbackground=LINE)
             panel.grid(row=i//3,column=i%3,sticky="nsew",padx=6,pady=5)
             self.modules.columnconfigure(i%3,weight=1,uniform="module")
@@ -195,6 +206,11 @@ class StudioApp:
         self.serial+=1;return Path(self.work.name)/(name+"-"+str(self.serial))
     def build(self):
         if not self.session or self.busy:return
+        if isinstance(self.session,SignalSession):
+            from .factory_signal_ir import compile_signal
+            raw=compile_signal(self.session.spec['source'],optimize=False)
+            self.tabs.select(self.build_tab);self.write(self.log,f"Signal optimization: {raw[8]} → {self.session.program[8]} instructions. Native audition and VST3 validation available without compilation.")
+            self.notify('Optimized equation ready; use audition and export.');return
         session=self.session;dest=self.next_path("build")
         self.tabs.select(self.build_tab);self.write(self.log,"Compiling reviewed candidates and qualifying audio...")
         self.start("build",lambda:session.build(dest))
@@ -217,7 +233,8 @@ class StudioApp:
         if name:self.render(name)
     def render(self,input_file=None):
         if not self.session or self.busy:return
-        instant=not self.session.report and (Path(__file__).resolve().parents[2]/"runtime"/"forge-instant.dll").is_file()
+        runtime="forge-signal.dll" if isinstance(self.session,SignalSession) else "forge-instant.dll"
+        instant=not self.session.report and (Path(__file__).resolve().parents[2]/"runtime"/runtime).is_file()
         if not self.session.report and not instant:self.notify("Build and qualify this project first, or use the packaged Instant runtime.",True);return
         folder=filedialog.askdirectory(title="Choose a folder for new dry/wet renders")
         if not folder:return
@@ -248,7 +265,7 @@ class StudioApp:
         dest=filedialog.asksaveasfilename(defaultextension=".zip",filetypes=[("Qualified VST3 ZIP","*.zip")])
         if not dest:return
         from .studio_workbench import Session
-        snapshot=Session(self.session.prompt,self.session.spec["product_uuid"])
+        snapshot=self.session.snapshot() if isinstance(self.session,SignalSession) else Session(self.session.prompt,self.session.spec["product_uuid"])
         for id,value in self.session.values.items():snapshot.set(id,value)
         self.tabs.select(self.build_tab)
         self.write(self.log,"Exporting the precompiled native adapter and running the bundled VST3 validator (no compiler)...")
@@ -257,6 +274,7 @@ class StudioApp:
         if self.busy or not self.session:return
         from .studio_native import compatible,export,NATIVE_REV,SDK_REV
         if sys.platform!="win32":self.notify("Native compilation requires Windows x64.",True);return
+        if isinstance(self.session,SignalSession):self.notify('Signal programs use the compiler-free export path.',True);return
         if not compatible(self.session):self.notify("Custom native DEV supports 1–6 original EQ, compressor and saturation stages.",True);return
         native=filedialog.askdirectory(title="Select trusted SkellNative checkout "+NATIVE_REV[:8])
         if not native:return
@@ -274,6 +292,7 @@ class StudioApp:
         self.start("native",lambda:export(snapshot,native,sdk,dest))
     def export_native(self):
         if not self.session or self.busy:return
+        if isinstance(self.session,SignalSession):self.notify('Use Export VST3 for signal projects.',True);return
         source=filedialog.askopenfilename(title="Select exact verified compact Live VST3 ZIP",filetypes=[("VST3 ZIP","*.zip")])
         if not source:return
         dest=filedialog.asksaveasfilename(defaultextension=".zip")

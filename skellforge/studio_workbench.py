@@ -170,8 +170,14 @@ print(json.dumps({'rate':rate,'frames':n,'dry':metrics(l,r),'wet':metrics(wetL,w
 '''
 def audition(session,destination,input_file=None,*,values=None,instant=False):
     # Only a binary built by this live session and still matching its digest.
+    from .factory_signal_plugin import SignalSession
+    signal=isinstance(session,SignalSession)
     graph=None
-    if instant:
+    if signal:
+        binary=Path(__file__).resolve().parents[2]/'runtime'/'forge-signal.dll'
+        if not binary.is_file():raise ValueError('Bundled signal runtime unavailable')
+        graph=session.capsule().hex()
+    elif instant:
         binary=Path(__file__).resolve().parents[2]/'runtime'/'forge-instant.dll'
         if not binary.is_file():raise ValueError('Bundled instant runtime unavailable')
         graph=descriptor(session.manifest)
@@ -181,18 +187,23 @@ def audition(session,destination,input_file=None,*,values=None,instant=False):
         raise ValueError('Invalid audition snapshot')
     dest=Path(destination).resolve();dest.mkdir()
     script=AUDITION
-    if instant:
+    if signal:
+        script=script.replace('binary,destination,params,input_file=sys.argv[1:]','binary,destination,params,input_file,graph=sys.argv[1:]')
+        script=script.replace('d.forge_host_create.argtypes=[c.c_double,c.c_size_t];d.forge_host_create.restype=c.c_void_p','d.forge_signal_capsule_create.argtypes=[c.c_double,c.c_size_t,c.c_void_p,c.c_size_t];d.forge_signal_capsule_create.restype=c.c_void_p')
+        script=script.replace('h=d.forge_host_create(rate,256)','blob=bytes.fromhex(graph);h=d.forge_signal_capsule_create(rate,256,blob,len(blob))')
+        script=script.replace('forge_host_destroy','forge_signal_capsule_destroy').replace('forge_host_process64','forge_signal_capsule_process64')
+    elif instant:
         script=BIND+'\n'+script.replace('binary,destination,params,input_file=sys.argv[1:]','binary,destination,params,input_file,graph=sys.argv[1:]')
         script=script.replace("d.forge_host_create.argtypes=[c.c_double,c.c_size_t];d.forge_host_create.restype=c.c_void_p","")
         script=script.replace('h=d.forge_host_create(rate,256)','h=prepare_instant(d,rate,256,json.loads(graph))')
         script=script.replace('forge_host_destroy','forge_instant_destroy').replace('forge_host_process64','forge_instant_process64')
     try:
         r=run_hidden([worker_python(),'-I','-c',script,str(binary),str(dest),
-                          json.dumps(snapshot),str(Path(input_file).resolve()) if input_file else '']+([json.dumps(graph)] if instant else []),
+                          json.dumps(snapshot),str(Path(input_file).resolve()) if input_file else '']+([graph] if signal else [json.dumps(graph)] if instant else []),
                           capture_output=True,text=True,timeout=45)
         if r.returncode:raise RuntimeError(r.stderr[-3000:])
         result=json.loads(r.stdout)
-        result['runtime']='bundled-instant' if instant else 'qualified-generated'
+        result['runtime']='bundled-signal' if signal else 'bundled-instant' if instant else 'qualified-generated'
         (dest/'ab-report.json').write_bytes(encode(result))
         return result
     except Exception:

@@ -41,6 +41,15 @@ elif '--smoke' in sys.argv or '--instant-smoke' in sys.argv:
                 from skellforge.studio_instant_vst3 import export
                 result=export(app.session,p/'instant-vst3.zip')
                 assert result['compiler_required'] is False and result['official_validator']=='passed'
+            from skellforge.factory_signal_plugin import SignalSession
+            signal=SignalSession('out = x*p0 + s0*(1-p0); s0 = x*p0 + s0*(1-p0)')
+            sr=audition(signal,p/'signal-ab',instant=True)
+            assert sr['runtime']=='bundled-signal' and sr['difference_rms']>0
+            signal.export(p/'signal.zip');assert SignalSession.open(p/'signal.zip').capsule()==signal.capsule()
+            if '--instant-smoke' in sys.argv and (root/'native-kit/native-kit.json').is_file():
+                from skellforge.studio_instant_vst3 import verify_kit,export
+                if verify_kit(root/'native-kit')['abi']=='SKFGPK01+SKFGSG01':
+                    report=export(signal,p/'signal-vst3.zip');assert report['official_validator']=='passed'
         with patch('skellforge.studio_app.messagebox.askyesno',return_value=True):
             app.create(True)
         app.root.update();assert len(app.session.values)==21
@@ -80,6 +89,10 @@ def main():
     subprocess.run(['cmake','-S',str(build/'instant'),'-B',str(build/'instant-build'),'-A','x64'],check=True,timeout=120)
     subprocess.run(['cmake','--build',str(build/'instant-build'),'--config','Release'],check=True,timeout=120)
     shutil.copy2(build/'instant-build'/'Release'/'forge-instant.dll',runtime/'forge-instant.dll')
+    subprocess.run([sys.executable,'-m','skellforge.factory_signal_plugin',str(build/'signal')],cwd=root,check=True,timeout=30)
+    subprocess.run(['cmake','-S',str(build/'signal'),'-B',str(build/'signal-build'),'-A','x64'],check=True,timeout=120)
+    subprocess.run(['cmake','--build',str(build/'signal-build'),'--config','Release'],check=True,timeout=120)
+    shutil.copy2(build/'signal-build'/'Release'/'forge-signal.dll',runtime/'forge-signal.dll')
     (build/'CMakeLists.txt').write_text('cmake_minimum_required(VERSION 3.20)\nproject(StudioLauncher LANGUAGES CXX)\nadd_executable(Studio WIN32 launcher.cpp)\ntarget_compile_features(Studio PRIVATE cxx_std_17)\nset_property(TARGET Studio PROPERTY MSVC_RUNTIME_LIBRARY MultiThreaded)\nadd_executable(Setup WIN32 launcher.cpp)\ntarget_compile_features(Setup PRIVATE cxx_std_17)\ntarget_compile_definitions(Setup PRIVATE FORGE_SETUP=1)\nset_property(TARGET Setup PROPERTY MSVC_RUNTIME_LIBRARY MultiThreaded)\n',encoding='utf-8')
     shutil.copy2(root/'tools'/'studio_launcher.cpp',build/'launcher.cpp')
     subprocess.run(['cmake','-S',str(build),'-B',str(build/'build'),'-A','x64'],check=True,timeout=120)
