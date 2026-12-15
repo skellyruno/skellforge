@@ -255,3 +255,28 @@ class Native(unittest.TestCase):
             print('PASS persistent spectral reuse',second['learned_candidates'],
                   'historical seed; fresh holdout',second['baseline_holdout_errors'],
                   second['accepted_holdout_errors'],'promoted',second['promoted'],flush=True)
+        # Meta optimization sees two separate task cohorts, each with its own
+        # inner audio split. Never use qualification errors to choose strategy.
+        from skellforge.factory_recursive_intelligence import learn_policy,save_policy,load_policy,discover_with_policy
+        prompt='reduce muddiness and tame harsh highs'
+        development=[(prompt,[narrow_fixture(48000,1,.17)],[narrow_fixture(44100,3,.29)])]
+        qualification=[(prompt,[narrow_fixture(48000,-2,.47)],[narrow_fixture(44100,-4,.81)])]
+        policy=learn_policy(render,development,qualification,structural_budget=6)
+        self.assertEqual(len(policy['development_trials']),5)
+        self.assertTrue(all(t['attempts']<=6 for trial in policy['development_trials'] for t in trial['tasks']))
+        if policy['promoted']:
+            self.assertLess(policy['qualification_challenger']['mean_ratio'],.95*policy['qualification_baseline']['mean_ratio'])
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/'policy.json';save_policy(path,policy)
+            saved=load_policy(path);self.assertEqual(saved['strategy'],policy['strategy'])
+            with self.assertRaises(ValueError):
+                discover_with_policy(render,prompt,*qualification[0][1:],saved)
+            result=discover_with_policy(render,prompt,[narrow_fixture(48000,6,.91)],
+                                        [narrow_fixture(44100,7,.33)],saved)
+            self.assertEqual(result['strategy'],saved['strategy'])
+            self.assertFalse(result['release_qualified'])
+        print('PASS recursive native search policy',
+              {k:policy[k] for k in ('strategy','selected_strategy','promoted','budget')},
+              'development',[(x['strategy'],x['mean_ratio']) for x in policy['development_trials']],
+              'qualification',policy['qualification_baseline']['mean_ratio'],policy['qualification_challenger']['mean_ratio'],
+              'fresh',result['accepted_holdout_errors'],flush=True)

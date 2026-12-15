@@ -70,7 +70,7 @@ def _mutations(genome,goals):
             if method!=genome.combine:yield replace(genome,combine=method)
 
 def discover(render,prompt,train,holdout,*,max_latency_ms,rounds=3,beam_width=2,
-             structural_budget=120,memory=None):
+             structural_budget=120,memory=None,strategy='legacy'):
     """Refine shape, topology, width, center, strength and FFT resolution.
 
     Baseline is the V29 parameter/resolution search on the SAME training data.
@@ -83,6 +83,8 @@ def discover(render,prompt,train,holdout,*,max_latency_ms,rounds=3,beam_width=2,
         raise ValueError('Invalid search limits')
     if type(structural_budget)!=int or not 1<=structural_budget<=192:
         raise ValueError('Invalid structural budget')
+    if strategy not in ('legacy','geometry','curve','topology','strength'):
+        raise ValueError('Unknown search strategy')
     design=design_spectral_intent(prompt);goals=design['goals'];defaults=design['defaults']
     def checked(items):
         items=tuple(items)
@@ -173,6 +175,15 @@ def discover(render,prompt,train,holdout,*,max_latency_ms,rounds=3,beam_width=2,
                 for delta in (-.125,.125):
                     p=list(parent['params']);p[i]=min(1.,max(0.,p[i]+delta))
                     candidates.append((parent['genome'],parent['size'],tuple(p)))
+            if strategy!='legacy':
+                def family(item):
+                    genome,n,params=item;old=parent['genome']
+                    if genome.widths!=old.widths or genome.centers!=old.centers:return 'geometry'
+                    if genome.shapes!=old.shapes:return 'curve'
+                    if genome.combine!=old.combine:return 'topology'
+                    if params!=parent['params']:return 'strength'
+                    return 'resolution'
+                candidates.sort(key=lambda item:family(item)!=strategy)
             for genome,n,params in candidates:
                 if (genome,n,params) in attempted:continue
                 if remaining<=0:break
@@ -199,7 +210,7 @@ def discover(render,prompt,train,holdout,*,max_latency_ms,rounds=3,beam_width=2,
         h=row['genome']
         return {**row,'genome':{'shapes':h.shapes,'widths':h.widths,'centers':h.centers,'combine':h.combine}}
     report={'prompt':prompt,'goals':goals,'labels':design['labels'],
-            'learned_candidates':learned_count,
+            'learned_candidates':learned_count,'strategy':strategy,
             'candidate_count':len(rows),'baseline_candidates':base_count,
             'structural_candidates':len(architectures),'rejected_compile':rejected,
             'refinement_attempts':structural_budget-remaining,
