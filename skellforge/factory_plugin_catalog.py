@@ -7,6 +7,7 @@ from __future__ import annotations
 import argparse,json,struct,hashlib
 from pathlib import Path
 from .factory_signal_plugin import SignalSession
+from .factory_professional_dynamics import source as dynamics_source,UUID as DYNAMICS_UUID,DEFAULTS as DYNAMICS_DEFAULTS
 
 CATALOG={
     'ember':{
@@ -108,6 +109,27 @@ CATALOG={
     return clean(x*(1.-p[1]+p[1]*gain));
 ''',
     },
+    'grasp_pro':{
+        'name':'Skell Forge Grasp Pro','uuid':DYNAMICS_UUID,
+        'description':'Stereo-linked soft-knee compressor; variable ratio and smoothed gain reduction.',
+        'labels':['Threshold','Ratio','Attack','Release'],
+        'ranges':['-30–-6 dBFS threshold','1–8:1 ratio','1–30 ms attack','30–300 ms release'],
+        'defaults':list(DYNAMICS_DEFAULTS),'source':dynamics_source(),
+        'reference':r'''
+    const auto peak=s.framePeak;
+    const auto previous=s.first[ch];
+    const auto tau=peak>=previous?.001+.029*p[2]:.03+.27*p[3];
+    const auto a=std::exp(-s.dt/tau);
+    const auto env=clean(peak*(1.-a)+previous*a);
+    const auto over=20.*std::log10(std::max(env,1e-12))-(-30.+24.*p[0]);
+    const auto shaped=over<=-3.?0.:over>=3.?over:(over+3.)*(over+3.)/12.;
+    const auto gain=std::pow(10.,-(1.-1./(1.+7.*p[1]))*shaped/20.);
+    const auto smooth=std::exp(-s.dt/.003);
+    const auto reduction=clean((1.-smooth)*(1.-gain)+smooth*s.second[ch]);
+    s.first[ch]=env;s.second[ch]=reduction;
+    return clean(x*(1.-reduction));
+''',
+    },
 }
 # Display-only mappings, normalized DSP/automation and state remain unchanged.
 DISPLAY={
@@ -116,6 +138,7 @@ DISPLAY={
     'ghost':[('ms',15.,200.),('%',0.,100.),('ms',.1,1.1),('x',.5,1.5)],
     'veil':[('Hz',100.,8000.),('x',.5,4.),('dB',-12.,12.),('%',0.,100.)],
     'grasp':[('dB',-30.,-6.),('%',0.,100.),('ms',1.,30.),('ms',30.,300.)],
+    'grasp_pro':[('dB',-30.,-6.),('x',1.,8.),('ms',1.,30.),('ms',30.,300.)],
 }
 # Authored starting points, not listening-approved or automatically mastered.
 BANK={
@@ -124,6 +147,7 @@ BANK={
     'ghost':{'Vocal Slap':(.33,.22,.35,.5),'Short Room':(.08,.18,.6,.5),'Dark Echo':(.82,.35,.8,.45)},
     'veil':{'Low Mid Relief':(.025,.25,.32,1.),'Presence':(.43,.13,.68,.8),'Focused Cut':(.18,.85,.12,1.)},
     'grasp':{'Vocal Control':(.42,.85,.28,.38),'Drum Tame':(.37,1.,.05,.12),'Gentle Leveling':(.54,.55,.48,.6)},
+    'grasp_pro':{'Dynamic Contrast':(.75,.2,.3,.1),'Vocal Control':(.48,.32,.24,.35),'Drum Control':(.4,.4,.05,.12)},
 }
 def preset_bank(key):
     d=CATALOG[key]
@@ -148,7 +172,7 @@ struct State{
     std::array<double,2> first{},second{};
     std::array<std::vector<double>,2> history;
     std::array<std::size_t,2> pos{};
-    double dt;
+    double dt,framePeak=0.;
     explicit State(double rate):dt(1./rate){
         for(unsigned i=0;i<4;++i)p[i]=forge_generated::controls[i].normalizedDefault;
         if(USE_DELAY)for(auto& h:history)h.assign(static_cast<std::size_t>(std::ceil(.25*rate))+3,0.);
@@ -167,7 +191,7 @@ template<class T> int run(void* p,const T*const* in,T*const* out,std::size_t n,c
     auto& s=*static_cast<State*>(p);unsigned j=0;
     for(std::size_t i=0;i<=n;++i){
         while(j<k&&e[j].offset==i){for(unsigned q=0;q<4;++q)if(forge_generated::controls[q].id==e[j].id)s.p[q]=e[j].value;++j;}
-        if(i<n){const auto l=in[0][i],r=in[1][i];out[0][i]=static_cast<T>(tick(s,l,0));out[1][i]=static_cast<T>(tick(s,r,1));}
+        if(i<n){const auto l=in[0][i],r=in[1][i];s.framePeak=std::max(std::abs(clean(l)),std::abs(clean(r)));out[0][i]=static_cast<T>(tick(s,l,0));out[1][i]=static_cast<T>(tick(s,r,1));}
     }
     return j==k;
 }

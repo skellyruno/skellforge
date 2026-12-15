@@ -42,6 +42,7 @@ class CatalogContracts(unittest.TestCase):
             'strike':'35c8aa0cf193f5f159d48ba8257622638caeb0655da5b8af0dea1bb08a7eea8f',
             'ghost':'2ea076f139a0532c43888ce3aa3ee8fa93e33722d344ed1b8ca6f3e6ad2fed17',
             'veil':'1f347f4c93ed30be1b94c957a4a26259ebc5797771368c7ade1d5bed6c140515',
+            'grasp':'34117018462bee8b8cdd6004e296ac2297374f59891b31d3f7cc2c7610573630',
         }
         for key,digest in expected.items():
             self.assertEqual(hashlib.sha256(session(key).capsule()).hexdigest(),digest,key)
@@ -81,3 +82,13 @@ class CatalogContracts(unittest.TestCase):
             self.assertGreater(fast[n+k],slow[n+k])
             neutral=reference(s.program,x,(.5,0.,.5,.5),rate=rate)
             self.assertEqual(neutral,x)
+
+    def test_grasp_pro_preserves_qualified_architecture(self):
+        from skellforge.factory_professional_dynamics import session as qualified,oracle
+        s=session('grasp_pro')
+        self.assertEqual(s.capsule(),qualified().capsule())
+        self.assertEqual(preset_bank('grasp_pro')['Dynamic Contrast'],(.75,.2,.3,.1))
+        left=[.7]*2048;right=[.07]*2048
+        a,b,_=oracle(left,right,s.spec['defaults'],48000)
+        for x,y,z in zip(a,b,left):
+            self.assertAlmostEqual(x/z,y/.07,delta=1e-10)
