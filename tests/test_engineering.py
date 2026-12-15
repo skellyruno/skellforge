@@ -218,8 +218,10 @@ extern "C" double forge_measure(void* h,unsigned blocks) noexcept {
             rate,x,y=recurrence_fixture(96000,6346,.9)
             got=render(g['capsule'],rate,x,17)
             self.assertLess(max(abs(u-.5*v) for u,v in zip(got,y)),1e-10)
-            record=Knowledge(Path(tmp)/'research').append({'release_qualified':False,'result':result},(child,))
-            self.assertIn(child,Knowledge(Path(tmp)/'research').read()[record]['parents'])
+            knowledge=Knowledge(Path(tmp)/'research')
+            failure_key=knowledge.append({'release_qualified':False,'result':failed})
+            record=knowledge.append({'release_qualified':False,'plan':cap_plan,'result':result},(failure_key,))
+            self.assertIn(failure_key,knowledge.read()[record]['parents'])
             print('PASS synthesized recurrence capability',cap_plan['plan']['native_candidates'],
                   'prior',result['prior_errors'],'baseline',result['baseline_errors'],'accepted',result['accepted_errors'],
                   'semantics',result['semantic_check'],'certificate',cap.certificate(),

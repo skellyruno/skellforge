@@ -156,11 +156,15 @@ def qualify_synthesis(render,benchmark,frozen,holdout,*,ledger):
     rates=sorted({r for r,_,_ in held})
     costs=[float(benchmark(graphs[2]['capsule'],r)) for r in rates]
     d=p['selected'].get('descriptor')
+    if d is not None and d['capability']['graph_sha256']!=graphs[2]['sha256']:
+        raise ValueError('Selected graph does not implement the capability')
     semantics=semantic_check(render,d,rates) if d is not None else {'cases':0,'passed':False}
     promoted=(semantics['passed'] and p['selected']['sha256']!=p['baseline']['sha256']
               and all(math.isfinite(c) and 0<=c<=p['max_ns_per_frame'] for c in costs)
               and max(new)<.95*max(base) and max(new)<.95*max(old)
               and all(v<=min(a,b)+1e-9 for a,b,v in zip(old,base,new)))
+    if not promoted and not all(qualify(render,graphs[0]['capsule'],r) for r in rates):
+        raise ValueError('Prior graph failed fresh adversarial qualification')
     accepted=p['selected'] if promoted else p['prior'];errors=new if promoted else old
     return {'schema':1,'plan_sha256':frozen['sha256'],'parent_assessment':p['parent_assessment'],
             'promoted':promoted,'solved':max(errors)<=MAX_ERROR,'prior_errors':old,
