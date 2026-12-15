@@ -426,7 +426,7 @@ extern "C" double forge_measure(void* h,unsigned blocks) noexcept {
                  Recurrence((.25,.125),()),Recurrence((.25,),(-.125,))],
                 [Recurrence((.125,.0625),(.125,)),Recurrence((.25,),(-.25,)),
                  Recurrence((.375,),(.125,)),Recurrence((.25,-.125),())]]
-            current=model;parent=mk
+            current=model;parent=mk;active_history=[]
             for i,chain in enumerate(targets):
                 ds=[c.descriptor() for c in chain]
                 active=active_plan(ds,measure,current,hardware_id=identity,min_budget=2,max_budget=4)
@@ -440,6 +440,7 @@ extern "C" double forge_measure(void* h,unsigned blocks) noexcept {
                     [probe(44100,6570+2*i),probe(96000,6571+2*i)],ledger=ledger)
                 self.assertTrue(result['selected_equivalent'],result)
                 self.assertTrue(result['one_step_equivalent'])
+                active_history.append(active)
                 updated=update_model(current,active,hardware_id=identity)
                 self.assertEqual(updated['model']['parent_model'],current['sha256'])
                 self.assertEqual(len(updated['model']['observations']),len(current['model']['observations'])+count+1)
@@ -451,3 +452,37 @@ extern "C" double forge_measure(void* h,unsigned blocks) noexcept {
                 print('PASS adaptive execution search',i,'audit',audit,'model observations',
                     len(current['model']['observations']),'native differences',result['native_differences'],
                     'promoted',result['promoted'],'multi-step',result['multi_step_win'],flush=True)
+            # Research portfolio: block unrepresentable exact coefficients
+            # before native timing; choose two of three unfamiliar tasks.
+            from skellforge.factory_experiment_intelligence import campaign,compare_campaigns
+            portfolio=[
+                [Recurrence((.15625,),(.0625,)).descriptor() for _ in range(4)],
+                [Recurrence((.1,),()).descriptor() for _ in range(2)],
+                [Recurrence((.0625,),(.375,)).descriptor(),Recurrence((.5,-.1875),()).descriptor(),
+                 Recurrence((.375,),(.0625,)).descriptor(),Recurrence((.25,-.015625),()).descriptor()],
+                [Recurrence((.09375,.03125),(.0625,)).descriptor(),Recurrence((.3125,),(-.125,)).descriptor(),
+                 Recurrence((.4375,),(.0625,)).descriptor(),Recurrence((.1875,-.03125),()).descriptor()]]
+            intelligent=campaign(portfolio,measure,current,active_history,hardware_id=identity,policy='learned')
+            fifo=campaign(portfolio,measure,current,active_history,hardware_id=identity,policy='fifo')
+            ic=intelligent['campaign'];fc=fifo['campaign']
+            self.assertEqual(len(ic['blocked_groups']),1)
+            self.assertEqual(ic['actual_measurements'],4)
+            self.assertEqual(fc['actual_measurements'],4)
+            oracle=[discover_sequence(v['descriptors'],measure) for v in ic['tasks']
+                    if not v['blocked'] and v['profile']['candidates']>=ic['candidate_budget']]
+            audit=compare_campaigns(intelligent,fifo,oracle)
+            for i,r in enumerate(ic['records']):
+                result=qualify_sequence(render,measure,r['plan'],[probe(44100,6590+2*i),probe(96000,6591+2*i)],ledger=ledger)
+                self.assertTrue(result['selected_equivalent'],result)
+                self.assertTrue(result['one_step_equivalent'])
+                reopened.append({'release_qualified':False,'plan':r['plan'],'result':result},(parent,))
+            # Store compact decision/evidence record separately from large
+            # native plans. No audit labels enter final model.
+            pk=reopened.append({'release_qualified':False,'campaign_sha256':intelligent['sha256'],
+                'decisions':ic['decisions'],'blocked':[v for v in ic['tasks'] if v['blocked']],
+                'records':[r['experience'] for r in ic['records']],'audit':audit,
+                'final_model':ic['final_model']},(parent,))
+            self.assertIn(pk,reopened.read())
+            print('PASS recursive experiment intelligence','blocked',ic['blocked_groups'],
+                  'task candidates',[v['profile']['candidates'] for v in ic['tasks']],
+                  'audit',audit,'model observations',len(ic['final_model']['model']['observations']),flush=True)
