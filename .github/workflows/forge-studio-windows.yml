@@ -34,6 +34,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -m unittest discover -s tests -p test_studio_workbench.py -v
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_studio_visual.py -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Compare bundled instant runtime against separately generated DSP
         env:
           FORGE_INSTANT_TEST: '1'

@@ -4,6 +4,8 @@ on:
     paths:
       - 'skellforge/studio_app.py'
       - 'skellforge/studio_workbench.py'
+      - 'skellforge/studio_visual.py'
+      - 'tests/test_studio_visual.py'
       - 'tests/test_studio_workbench.py'
       - 'tests/studio_gui_capture.py'
       - '.github/workflows/forge-studio.yml'
@@ -26,7 +28,9 @@ jobs:
       - name: Compile, audition and export through the Studio model
         env:
           FORGE_STUDIO_TEST: '1'
-        run: /usr/bin/python3 -m unittest discover -s tests -p test_studio_workbench.py -v
+        run: |
+          /usr/bin/python3 -m unittest discover -s tests -p test_studio_workbench.py -v
+          /usr/bin/python3 -m unittest discover -s tests -p test_studio_visual.py -v
       - name: Preserve exact source for disconnected desktop QA
         if: success() || failure()
         uses: actions/upload-artifact@v7
@@ -53,5 +57,5 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: Forge-Studio-actual-desktop
-          path: studio-desktop.png
+          path: studio-*.png
           if-no-files-found: error

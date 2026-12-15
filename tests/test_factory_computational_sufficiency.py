@@ -92,7 +92,7 @@ class Native(unittest.TestCase):
         train=[(48000,103,'tones',4.3),(44100,107,'burst',3.8),(48000,109,'noise',4.8)]
         frozen=discover(render,coeffs,train)
         result=qualify(render,coeffs,frozen,[(44100,113,'steps',4.1),(48000,127,'noise',4.7),(96000,131,'burst',3.9)],
-                       [(44100,37,.83,4.2),(48000,86,.76,3.8)])
+                       tone_render,[(44100,37,.83,4.2),(48000,86,.76,3.8)])
         print('SUFFICIENCY R14 trials',[(r['plan']['mode'],r['plan']['budget'],r['plan']['retained_multiplications'],r['plan']['analytic_error_bound'],r['worst_ratio'],r['worst_error']) for r in result['audit']],flush=True)
         print('SUFFICIENCY R14 decisions',[(r['additional_error_limit'],r['accepted']['mode'] if r['accepted'] else None,r['accepted']['retained_multiplications'] if r['accepted'] else None,r['worst_ratio'],r['worst_error']) for r in result['results']],flush=True)
         print('SUFFICIENCY R14 absolute',[(r['plan']['mode'],r['plan']['budget'],r['worst_quality_db'],r['absolute_passes']) for r in result['absolute_quality']],flush=True)

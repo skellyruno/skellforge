@@ -60,6 +60,41 @@ class GUI(unittest.TestCase):
                 from PIL import ImageGrab
             except ImportError:subprocess.run(['import','-window','root',str(dest.with_name('studio-design-minimum.png'))],check=True,timeout=10)
             else:ImageGrab.grab().save(dest.with_name('studio-design-minimum.png'))
+            app.root.geometry('1180x790');app.tabs.select(app.visual_tab);app.root.update()
+            v=app.visual;self.assertIsNotNone(v.doc)
+            c=v.doc['components'][0];old=c['x'];ox,oy,scale=v.geometry()
+            x,y=round(ox+(c['x']+c['w']/2)*scale),round(oy+(c['y']+c['h']/2)*scale)
+            v.canvas.event_generate('<Button-1>',x=x,y=y)
+            v.canvas.event_generate('<B1-Motion>',x=x+round(12*scale),y=y)
+            v.canvas.event_generate('<ButtonRelease-1>',x=x+round(12*scale),y=y)
+            app.root.update();self.assertGreater(v.item()['x'],old)
+            v.undo();self.assertEqual(v.doc['components'][0]['x'],old);v.redo()
+            v.binding.current(1);v.binding_changed()
+            v.put(v.value,'.73');v.apply()
+            self.assertAlmostEqual(app.session.values[list(app.session.values)[1]],.73)
+            v.add('fader');self.assertEqual(v.item()['kind'],'fader')
+            with tempfile.TemporaryDirectory() as tmp:
+                path=Path(tmp)/'visual.zip'
+                with patch('skellforge.studio_visual.filedialog.asksaveasfilename',return_value=str(path)):v.save()
+                self.assertTrue(path.is_file())
+                with patch('skellforge.studio_app.filedialog.askopenfilename',return_value=str(path)),patch('skellforge.studio_app.messagebox.askyesno',return_value=True):
+                    app.open_project()
+                app.root.update();self.assertEqual(len(app.visual.doc['components']),5)
+                self.assertAlmostEqual(app.session.values[list(app.session.values)[1]],.73)
+            from PIL import ImageGrab
+            ImageGrab.grab().save(dest.with_name('studio-visual-designer.png'))
+            app.tabs.select(app.graph_tab);app.root.update()
+            g=app.graph;g.add('bell-eq');g.add('compressor');g.add('saturation');g.move(-1)
+            self.assertEqual([n['kind'] for n in g.graph.nodes],['bell-eq','saturation','compressor'])
+            ImageGrab.grab().save(dest.with_name('studio-dsp-graph.png'))
+            with patch('skellforge.studio_app.messagebox.askyesno',return_value=True):g.create()
+            self.assertEqual(len(app.session.spec['chain']),3)
+            app.tabs.select(app.graph_tab);g.catalog.set('grasp_pro');g.presets();g.preset.set('Dynamic Contrast')
+            with patch('skellforge.studio_app.messagebox.askyesno',return_value=True):g.load_catalog()
+            from skellforge.studio_visual import catalog_key
+            self.assertEqual(catalog_key(app.session),'grasp_pro')
+            self.assertEqual(tuple(app.session.values.values()),(.75,.2,.3,.1))
+            print('PASS actual visual drag, undo/redo, parameter binding, visual ZIP recall, serial native graph and catalog preset',flush=True)
             print('PASS real Tk window, graph and original designs, minimum-width toolbar and actual captures',flush=True)
         finally:
             with patch('skellforge.studio_app.messagebox.askyesno',return_value=True):app._close()

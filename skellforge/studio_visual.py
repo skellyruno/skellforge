@@ -1,0 +1,360 @@
+"""Native-project visual workspaces.
+
+The interaction pattern (component list, scaled canvas, bounded drag,
+properties inspector, serial stage editing) is recovered from the
+feature/local-studio-mvp Studio. Layout metadata is a separate, validated
+design document: the current native adapter does NOT consume it yet.
+Parameter edits bind to actual current session IDs and exportable state.
+"""
+from __future__ import annotations
+import copy,json,math,re,tempfile,zipfile
+from pathlib import Path
+import tkinter as tk
+from tkinter import ttk,filedialog,messagebox
+from .studio_workbench import Session
+from .factory_signal_plugin import SignalSession
+from .factory_plugin_catalog import CATALOG,DISPLAY,preset_bank,session as catalog_session
+from .factory_live_prompt import DEFAULT_ORIGINAL
+
+BG='#090b0b';PANEL='#141818';RAISED='#202727';LINE='#2e3a35';GREEN='#90ff44';WHITE='#f0f3ef';MUTED='#97a6a0'
+KINDS=('knob','fader','label')
+STAGES=('bell-eq','compressor','saturation')
+MAX_LAYOUT=65536
+
+def catalog_key(session):
+    if not isinstance(session,SignalSession):return None
+    for key,d in CATALOG.items():
+        if session.spec['product_uuid']==d['uuid'] and session.spec['source']==d['source'] and session.spec['defaults']==list(d['defaults']):
+            return key
+    return None
+
+def labels(session):
+    key=catalog_key(session)
+    return {p['id']:(CATALOG[key]['labels'][i] if key else p.get('label',p['key'].split('--')[-1].title()))
+            for i,p in enumerate(session.manifest['parameters'])}
+
+def signal_hints(session):
+    key=catalog_key(session)
+    return {i:(CATALOG[key]['labels'][i],lo,hi,unit) for i,(unit,lo,hi) in enumerate(DISPLAY[key])} if key else {}
+
+def validate_layout(doc,session):
+    if not isinstance(doc,dict) or set(doc)!={'schema','fingerprint','width','height','components'} or doc['schema']!=1:
+        raise ValueError('Unsupported visual layout')
+    if doc['fingerprint']!=session.manifest['host_state_fingerprint']:raise ValueError('Layout belongs to a different parameter contract')
+    w,h=doc['width'],doc['height']
+    if type(w)!=int or type(h)!=int or not 240<=w<=2048 or not 160<=h<=2048:raise ValueError('Invalid canvas size')
+    items=doc['components']
+    if not isinstance(items,list) or len(items)>64:raise ValueError('Too many components')
+    seen=set()
+    for c in items:
+        if not isinstance(c,dict) or set(c)!={'id','kind','param','text','x','y','w','h'}:raise ValueError('Invalid component fields')
+        if not isinstance(c['id'],str) or not re.fullmatch(r'control-[1-9][0-9]{0,5}',c['id']) or c['id'] in seen:raise ValueError('Invalid component ID')
+        seen.add(c['id'])
+        if c['kind'] not in KINDS or not isinstance(c['text'],str) or len(c['text'])>48 or any(ord(v)<32 for v in c['text']):raise ValueError('Invalid component appearance')
+        if c['kind']=='label':
+            if c['param'] is not None:raise ValueError('Text has no DSP binding')
+        elif type(c['param'])!=int or c['param'] not in session.values:raise ValueError('Unknown DSP parameter binding')
+        x,y,a,b=(c[k] for k in ('x','y','w','h'))
+        if any(type(v)!=int for v in (x,y,a,b)) or min(x,y)<0 or min(a,b)<24 or x+a>w or y+b>h:
+            raise ValueError('Component outside canvas')
+    return copy.deepcopy(doc)
+
+def default_layout(session):
+    named=labels(session);count=len(named);cols=min(4,max(1,count))
+    w=max(420,cols*116+24);h=max(260,64+((count+cols-1)//cols)*108)
+    items=[{'id':'control-'+str(i+1),'kind':'knob','param':id,'text':name[:48],'x':12+(i%cols)*116,
+            'y':44+(i//cols)*108,'w':108,'h':100} for i,(id,name) in enumerate(named.items())]
+    return validate_layout({'schema':1,'fingerprint':session.manifest['host_state_fingerprint'],'width':w,'height':h,'components':items},session)
+
+def save_visual(session,doc,destination):
+    doc=validate_layout(doc,session);dest=Path(destination)
+    with tempfile.TemporaryDirectory() as tmp:
+        p=Path(tmp)/'project.zip';session.export(p)
+        data=p.read_bytes()
+        if len(data)>20_000_000:raise ValueError('Oversize project')
+        layout=json.dumps(doc,sort_keys=True,allow_nan=False).encode()
+        if len(layout)>MAX_LAYOUT:raise ValueError('Oversize layout')
+        with zipfile.ZipFile(dest,'x',zipfile.ZIP_DEFLATED) as z:
+            z.writestr('project.zip',data);z.writestr('visual-layout.json',layout)
+    return dest
+
+def open_visual(path):
+    path=Path(path)
+    if path.stat().st_size>21_000_000:raise ValueError('Oversize visual project')
+    with zipfile.ZipFile(path) as z:
+        if sorted(z.namelist())!=['project.zip','visual-layout.json']:raise ValueError('Unexpected visual project entries')
+        if z.getinfo('project.zip').file_size>20_000_000 or z.getinfo('visual-layout.json').file_size>MAX_LAYOUT:raise ValueError('Oversize visual project field')
+        data=z.read('project.zip');layout=json.loads(z.read('visual-layout.json'))
+    with tempfile.TemporaryDirectory() as tmp:
+        p=Path(tmp)/'project.zip';p.write_bytes(data)
+        with zipfile.ZipFile(p) as z:signal='signal-session.json' in z.namelist()
+        session=SignalSession.open(p) if signal else Session.open(p)
+    return session,validate_layout(layout,session)
+
+class Graph:
+    """Editable serial draft. A graph change creates a new project identity."""
+    def __init__(self,session=None):
+        self.original=session
+        self.nodes=[]
+        if isinstance(session,Session) and all(n['source']=='original-live' and n['kind'] in STAGES and n['candidate']==DEFAULT_ORIGINAL[n['kind']] for n in session.spec['chain']) and len(session.spec['chain'])<=6:
+            self.nodes=copy.deepcopy(session.spec['chain'])
+        self.serial=0
+        self.used={n['id'] for n in self.nodes}
+    def add(self,kind):
+        if kind not in STAGES or len(self.nodes)>=6:raise ValueError('Choose 1–6 supported serial stages')
+        while True:
+            self.serial+=1;id='node-'+str(self.serial)
+            if id not in self.used:break
+        self.used.add(id);self.nodes.append({'id':id,'kind':kind,'source':'original-live','candidate':DEFAULT_ORIGINAL[kind],'values':{}})
+    def move(self,index,direction):
+        other=index+direction
+        if not 0<=index<len(self.nodes) or not 0<=other<len(self.nodes):return index
+        self.nodes[index],self.nodes[other]=self.nodes[other],self.nodes[index];return other
+    def remove(self,index):
+        if not 0<=index<len(self.nodes):raise ValueError('Select a stage')
+        self.nodes.pop(index)
+    def prompt(self):
+        if not 1<=len(self.nodes)<=6:raise ValueError('Add at least one supported stage')
+        parts=[]
+        for n in self.nodes:
+            vals=', '.join(k+' '+format(v,'.15f').rstrip('0').rstrip('.') for k,v in n['values'].items())
+            parts.append(n['id']+' = '+n['kind']+(' ('+vals+')' if vals else ''))
+        return 'Build a plugin: '+'; '.join(parts)
+    def create(self):
+        session=Session(self.prompt())
+        # Copy parameter values only for matching original stage+parameter
+        # keys. New UUID and native identity: never overwrite an old DAW state.
+        if isinstance(self.original,Session):
+            old={p['key']:self.original.values[p['id']] for p in self.original.manifest['parameters']}
+            kinds={n['id']:n['kind'] for n in self.original.spec['chain']}
+            preserved={n['id'] for n in self.nodes if kinds.get(n['id'])==n['kind']}
+            for p in session.manifest['parameters']:
+                if p['key'].split('--')[0] in preserved and p['key'] in old:session.set(p['id'],old[p['key']])
+        return session
+
+class VisualWorkspace:
+    def __init__(self,app,parent):
+        self.app=app;self.doc=None;self.selected=None;self.drag=None;self.undo_stack=[];self.redo_stack=[]
+        self.session=None
+        top=tk.Frame(parent,bg=BG);top.pack(fill='x',pady=6)
+        for name,fn in [('SAVE VISUAL PROJECT',self.save),('UNDO',self.undo),('REDO',self.redo)]:
+            app.button(top,name,fn,color=RAISED,fg=GREEN).pack(side='left',padx=4)
+        app.label(top,'LAYOUT DESIGN ONLY — native export uses its verified editor',color=MUTED,size=9).pack(side='right',padx=5)
+        shell=tk.Frame(parent,bg=BG);shell.pack(fill='both',expand=True)
+        left=tk.Frame(shell,bg=PANEL);left.pack(side='left',fill='y',padx=(0,6))
+        app.label(left,'COMPONENTS',color=GREEN,bold=True).pack(anchor='w',padx=8,pady=8)
+        self.list=tk.Listbox(left,bg=PANEL,fg=WHITE,selectbackground='#34512c',relief='flat',exportselection=False,width=18,height=10,highlightthickness=0)
+        self.list.pack(fill='both',expand=True,padx=5)
+        self.list.bind('<<ListboxSelect>>',self.list_select)
+        for kind in KINDS:app.button(left,'+ '+kind.upper(),lambda k=kind:self.add(k),color=RAISED,fg=WHITE).pack(fill='x',padx=5,pady=3)
+        app.button(left,'REMOVE',self.remove,color=RAISED,fg=WHITE).pack(fill='x',padx=5,pady=(3,8))
+        right=tk.Frame(shell,bg=PANEL);right.pack(side='right',fill='y',padx=(6,0))
+        app.label(right,'INSPECTOR',color=GREEN,bold=True).pack(anchor='w',padx=9,pady=8)
+        self.fields={}
+        for key in ('x','y','w','h','text'):
+            row=tk.Frame(right,bg=PANEL);row.pack(fill='x',padx=8,pady=3)
+            app.label(row,key.upper(),color=MUTED,width=5,anchor='w').pack(side='left')
+            e=app.input(row,width=13);e.pack(side='left',fill='x',expand=True);self.fields[key]=e
+        app.label(right,'DSP BINDING',color=MUTED,size=9).pack(anchor='w',padx=8,pady=(8,2))
+        self.binding=ttk.Combobox(right,width=20,state='readonly',style='Forge.TCombobox');self.binding.pack(fill='x',padx=8)
+        app.label(right,'NORMALIZED VALUE 0–1',color=MUTED,size=9).pack(anchor='w',padx=8,pady=(8,2))
+        self.value=app.input(right,width=15);self.value.pack(fill='x',padx=8)
+        self.binding.bind('<<ComboboxSelected>>',self.binding_changed)
+        app.button(right,'APPLY',self.apply).pack(fill='x',padx=8,pady=8)
+        app.label(right,'CANVAS WIDTH / HEIGHT',color=MUTED,size=9).pack(anchor='w',padx=8)
+        row=tk.Frame(right,bg=PANEL);row.pack(fill='x',padx=8,pady=4)
+        self.width=app.input(row,width=6);self.width.pack(side='left',padx=(0,4))
+        self.height=app.input(row,width=6);self.height.pack(side='left')
+        app.button(right,'RESIZE',self.resize,color=RAISED,fg=WHITE).pack(fill='x',padx=8,pady=3)
+        self.canvas=tk.Canvas(shell,bg='#101313',highlightthickness=1,highlightbackground=LINE)
+        self.canvas.pack(side='left',fill='both',expand=True)
+        self.canvas.bind('<Configure>',lambda e:self.draw())
+        self.canvas.bind('<Button-1>',self.down);self.canvas.bind('<B1-Motion>',self.move);self.canvas.bind('<ButtonRelease-1>',self.up)
+    def sync(self,session,layout=None):
+        if session is not self.session or layout is not None:
+            self.session=session;self.doc=validate_layout(layout,session) if layout is not None else default_layout(session) if session else None
+            self.selected=None;self.drag=None;self.undo_stack=[];self.redo_stack=[]
+            self.refresh()
+        else:self.draw()
+    def guard(self):return self.doc is not None and not self.app.busy
+    def snapshot(self):
+        self.undo_stack=(self.undo_stack+[copy.deepcopy(self.doc)])[-32:];self.redo_stack=[]
+    def commit(self,doc):
+        doc=validate_layout(doc,self.session);self.snapshot();self.doc=doc;self.refresh()
+    def undo(self):
+        if self.guard() and self.undo_stack:
+            self.redo_stack.append(self.doc);self.doc=self.undo_stack.pop();self.refresh()
+    def redo(self):
+        if self.guard() and self.redo_stack:
+            self.undo_stack.append(self.doc);self.doc=self.redo_stack.pop();self.refresh()
+    def item(self):return next((c for c in self.doc['components'] if c['id']==self.selected),None) if self.doc else None
+    def put(self,e,value):
+        e.delete(0,'end');e.insert(0,str(value))
+    def refresh(self):
+        self.list.delete(0,'end')
+        if self.doc:
+            self.put(self.width,self.doc['width']);self.put(self.height,self.doc['height'])
+            for i,c in enumerate(self.doc['components']):
+                self.list.insert('end',c['text'] or c['kind'])
+                if c['id']==self.selected:self.list.selection_set(i)
+        if not self.item():self.selected=None
+        self.inspect();self.draw()
+    def inspect(self):
+        c=self.item()
+        for k,e in self.fields.items():self.put(e,c[k] if c else '')
+        self.ids=list(self.session.values) if self.session else []
+        names=labels(self.session) if self.session else {}
+        self.binding['values']=[str(id)+' : '+names[id] for id in self.ids]
+        if c and c['param'] in self.ids:
+            self.binding.current(self.ids.index(c['param']));self.put(self.value,self.session.values[c['param']])
+        else:self.binding.set('');self.put(self.value,'')
+    def binding_changed(self,event=None):
+        i=self.binding.current()
+        if 0<=i<len(self.ids):self.put(self.value,self.session.values[self.ids[i]])
+    def list_select(self,event=None):
+        i=self.list.curselection()
+        if self.doc and i:self.selected=self.doc['components'][i[0]]['id'];self.inspect();self.draw()
+    def geometry(self):
+        w,h=max(self.canvas.winfo_width(),1),max(self.canvas.winfo_height(),1)
+        s=max(.05,min((w-20)/self.doc['width'],(h-20)/self.doc['height']))
+        return (w-self.doc['width']*s)/2,(h-self.doc['height']*s)/2,s
+    def draw(self):
+        cv=self.canvas;cv.delete('all')
+        if not self.doc:
+            cv.create_text(cv.winfo_width()/2,cv.winfo_height()/2,text='CREATE OR OPEN A PROJECT',fill=MUTED);return
+        ox,oy,s=self.geometry();w,h=self.doc['width'],self.doc['height']
+        cv.create_rectangle(ox,oy,ox+w*s,oy+h*s,fill='#121817',outline=LINE,width=2)
+        cv.create_text(ox+10*s,oy+18*s,text='SKELLFORGE  /  DESIGN',fill=GREEN,anchor='w',font=('Segoe UI',max(8,int(12*s)),'bold'))
+        for c in self.doc['components']:
+            x,y=ox+c['x']*s,oy+c['y']*s;a,b=c['w']*s,c['h']*s
+            v=self.session.values.get(c['param'],0.)
+            if c['kind']=='knob':
+                d=min(a,b)*.55;cx=x+a/2;cy=y+b*.43
+                cv.create_oval(cx-d/2,cy-d/2,cx+d/2,cy+d/2,fill=RAISED,outline='#54704f',width=2)
+                theta=math.radians(225-270*v);cv.create_line(cx,cy,cx+math.cos(theta)*d*.42,cy-math.sin(theta)*d*.42,fill=GREEN,width=2)
+            elif c['kind']=='fader':
+                cx=x+a/2;y0=y+b*.18;y1=y+b*.7;cv.create_line(cx,y0,cx,y1,fill=MUTED,width=2)
+                p=y1-v*(y1-y0);cv.create_rectangle(cx-a*.18,p-3,cx+a*.18,p+3,fill=GREEN,outline='')
+            cv.create_text(x+a/2,y+(b*.5 if c['kind']=='label' else b*.86),text=c['text'],width=max(1,a-4),fill=WHITE,font=('Segoe UI',max(7,min(12,int(10*s)))))
+            if c['id']==self.selected:cv.create_rectangle(x,y,x+a,y+b,outline=GREEN,width=2,dash=(4,3))
+    def down(self,e):
+        if not self.guard():return
+        ox,oy,s=self.geometry()
+        for c in reversed(self.doc['components']):
+            if ox+c['x']*s<=e.x<=ox+(c['x']+c['w'])*s and oy+c['y']*s<=e.y<=oy+(c['y']+c['h'])*s:
+                self.selected=c['id'];self.drag=(e.x,e.y,c['x'],c['y'],copy.deepcopy(self.doc));self.refresh();return
+    def move(self,e):
+        if not self.guard() or not self.drag:return
+        ex,ey,x,y,_=self.drag;_,_,s=self.geometry();c=self.item()
+        if not c:return
+        c['x']=max(0,min(self.doc['width']-c['w'],round(x+(e.x-ex)/s)))
+        c['y']=max(0,min(self.doc['height']-c['h'],round(y+(e.y-ey)/s)))
+        self.draw()
+    def up(self,e=None):
+        if self.drag:
+            old=self.drag[4];self.drag=None
+            if old!=self.doc:self.undo_stack=(self.undo_stack+[old])[-32:];self.redo_stack=[]
+            self.refresh()
+    def add(self,kind):
+        if not self.guard():return
+        try:
+            doc=copy.deepcopy(self.doc);ids={c['id'] for c in doc['components']};i=1
+            while 'control-'+str(i) in ids:i+=1
+            param=None if kind=='label' else next(iter(self.session.values))
+            c={'id':'control-'+str(i),'kind':kind,'param':param,'text':'Text' if param is None else labels(self.session)[param][:48],
+               'x':8,'y':36,'w':100,'h':96}
+            doc['components'].append(c);self.commit(doc);self.selected=c['id'];self.refresh()
+        except ValueError as exc:self.app.notify(str(exc),True)
+    def remove(self):
+        if not self.guard() or not self.item():return
+        doc=copy.deepcopy(self.doc);doc['components']=[c for c in doc['components'] if c['id']!=self.selected];self.commit(doc)
+    def resize(self):
+        if not self.guard():return
+        try:
+            doc=copy.deepcopy(self.doc);doc['width']=int(self.width.get());doc['height']=int(self.height.get());self.commit(doc)
+        except ValueError as exc:self.app.notify(str(exc),True)
+    def apply(self):
+        if not self.guard() or not self.item():return
+        try:
+            doc=copy.deepcopy(self.doc);c=next(v for v in doc['components'] if v['id']==self.selected)
+            c.update({k:int(self.fields[k].get()) for k in ('x','y','w','h')});c['text']=self.fields['text'].get()
+            value=None
+            if c['kind']!='label':
+                index=self.binding.current()
+                if not 0<=index<len(self.ids):raise ValueError('Select a real DSP parameter')
+                c['param']=self.ids[index];value=float(self.value.get())
+                if not math.isfinite(value) or not 0<=value<=1:raise ValueError('Value must be 0–1')
+            self.commit(doc)
+            if value is not None:
+                self.session.set(c['param'],value);self.app.latest_audio=None;self.app.draw_modules();self.inspect();self.draw()
+            self.app.notify('Layout updated; bound values affect native DSP. Layout export is design-only.')
+        except (ValueError,IndexError) as exc:self.app.notify(str(exc),True)
+    def save(self):
+        if not self.guard():return
+        p=filedialog.asksaveasfilename(defaultextension='.zip',filetypes=[('Forge visual project ZIP','*.zip')])
+        if p:
+            try:save_visual(self.session,self.doc,p);self.app.notify('Saved editable visual project and actual parameter state.')
+            except (ValueError,OSError) as exc:self.app.notify(str(exc),True)
+
+class GraphWorkspace:
+    def __init__(self,app,parent):
+        self.app=app;self.session=None;self.graph=Graph()
+        top=tk.Frame(parent,bg=PANEL);top.pack(fill='x',pady=6)
+        app.label(top,'QUALIFIED CATALOG',color=GREEN,bold=True).pack(side='left',padx=8)
+        self.catalog=ttk.Combobox(top,values=list(CATALOG),state='readonly',width=13,style='Forge.TCombobox');self.catalog.current(0);self.catalog.pack(side='left',padx=4,pady=6)
+        self.preset=ttk.Combobox(top,state='readonly',width=19,style='Forge.TCombobox');self.preset.pack(side='left',padx=4)
+        self.catalog.bind('<<ComboboxSelected>>',lambda e:self.presets());self.presets()
+        app.button(top,'OPEN CATALOG',self.load_catalog).pack(side='left',padx=4)
+        app.label(parent,'SERIAL DSP  /  IN → STAGES → OUT  /  changes create a new identity',color=MUTED,size=10).pack(anchor='w',padx=8,pady=6)
+        bar=tk.Frame(parent,bg=BG);bar.pack(fill='x',pady=4)
+        for kind in STAGES:app.button(bar,'+ '+kind.upper(),lambda k=kind:self.add(k),color=RAISED,fg=WHITE).pack(side='left',padx=4)
+        for name,fn in [('UP',lambda:self.move(-1)),('DOWN',lambda:self.move(1)),('REMOVE',self.remove)]:
+            app.button(bar,name,fn,color=RAISED,fg=WHITE).pack(side='left',padx=3)
+        app.button(bar,'CREATE PROJECT',self.create).pack(side='right',padx=4)
+        body=tk.Frame(parent,bg=BG);body.pack(fill='both',expand=True)
+        self.list=tk.Listbox(body,bg=PANEL,fg=WHITE,selectbackground='#34512c',exportselection=False,width=24,highlightthickness=0)
+        self.list.pack(side='left',fill='y',padx=(0,6));self.list.bind('<<ListboxSelect>>',lambda e:self.draw())
+        self.canvas=tk.Canvas(body,bg='#101313',highlightthickness=0);self.canvas.pack(fill='both',expand=True)
+        self.canvas.bind('<Configure>',lambda e:self.draw())
+        self.refresh()
+    def sync(self,session):
+        if session is not self.session:self.session=session;self.graph=Graph(session);self.refresh()
+    def presets(self):
+        self.preset['values']=list(preset_bank(self.catalog.get()));self.preset.current(0)
+    def refresh(self,index=None):
+        self.list.delete(0,'end')
+        for i,n in enumerate(self.graph.nodes):self.list.insert('end',f'{i+1:02d}  {n["kind"].upper()}')
+        if index is not None and 0<=index<len(self.graph.nodes):self.list.selection_set(index)
+        self.draw()
+    def draw(self):
+        cv=self.canvas;cv.delete('all')
+        w,h=max(1,cv.winfo_width()),max(1,cv.winfo_height());nodes=['INPUT']+[n['kind'].upper() for n in self.graph.nodes]+['OUTPUT']
+        step=min(56,max(20,(h-20)/len(nodes)));boxw=min(250,max(50,w-20));x=w/2;start=(h-step*len(nodes))/2
+        for i,n in enumerate(nodes):
+            y=start+i*step;selected=self.list.curselection()==(i-1,)
+            if i:cv.create_line(x,y-10,x,y,fill=MUTED,arrow='last')
+            cv.create_rectangle(x-boxw/2,y,x+boxw/2,y+step-10,fill=RAISED,outline=GREEN if selected else LINE)
+            cv.create_text(x,y+(step-10)/2,text=n,fill=GREEN if selected else WHITE,font=('Segoe UI',10,'bold'))
+    def add(self,kind):
+        if self.app.busy:return
+        try:self.graph.add(kind);self.refresh(len(self.graph.nodes)-1)
+        except ValueError as exc:self.app.notify(str(exc),True)
+    def move(self,d):
+        if self.app.busy:return
+        i=self.list.curselection()
+        if i:self.refresh(self.graph.move(i[0],d))
+    def remove(self):
+        if self.app.busy:return
+        i=self.list.curselection()
+        if i:self.graph.remove(i[0]);self.refresh(min(i[0],len(self.graph.nodes)-1))
+    def create(self):
+        if self.app.busy:return
+        try:self.app.adopt_visual_session(self.graph.create())
+        except (ValueError,KeyError) as exc:self.app.notify(str(exc),True)
+    def load_catalog(self):
+        if self.app.busy:return
+        try:
+            key=self.catalog.get();session=catalog_session(key)
+            for id,value in zip(session.values,preset_bank(key)[self.preset.get()]):session.set(id,value)
+            self.app.adopt_visual_session(session)
+        except (ValueError,KeyError) as exc:self.app.notify(str(exc),True)

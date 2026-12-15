@@ -127,6 +127,12 @@ class StudioApp:
         self.button(playback,"ADVANCED NATIVE BUILD",self.build_native,color=RAISED,fg=WHITE).pack(side="right",padx=6)
         self.audio_result=tk.Text(self.audio,bg=PANEL,fg=WHITE,relief="flat",font=("Consolas",10),state="disabled",wrap="word")
         self.audio_result.pack(fill="both",expand=True,padx=16,pady=(0,12))
+        from .studio_visual import VisualWorkspace,GraphWorkspace
+        self.visual_tab=tk.Frame(self.tabs,bg=BG);self.graph_tab=tk.Frame(self.tabs,bg=BG)
+        self.tabs.add(self.visual_tab,text="04  UI DESIGN");self.tabs.add(self.graph_tab,text="05  DSP GRAPH")
+        self.visual=VisualWorkspace(self,self.visual_tab);self.graph=GraphWorkspace(self,self.graph_tab)
+        self.tabs.bind("<<NotebookTabChanged>>",lambda e:self.visual.sync(self.session))
+
 
 
     def notify(self,msg,error=False):self.status.configure(text=msg,fg=RED if error else MUTED)
@@ -165,14 +171,29 @@ class StudioApp:
         if not path:return
         try:
             import zipfile
-            with zipfile.ZipFile(path) as z:signal='signal-session.json' in z.namelist()
-            session=SignalSession.open(path) if signal else Session.open(path)
+            with zipfile.ZipFile(path) as z:
+                visual='visual-layout.json' in z.namelist();signal='signal-session.json' in z.namelist()
+            layout=None
+            if visual:
+                from .studio_visual import open_visual
+                session,layout=open_visual(path)
+            else:session=SignalSession.open(path) if signal else Session.open(path)
             if self.session and not messagebox.askyesno("Open project","Replace this in-memory project?",parent=self.root):return
             self.stop_audio();self.latest_audio=None;self.session=session
             self.prompt.delete(0,"end");self.prompt.insert(0,session.prompt)
-            self.draw_modules();self.tabs.select(self.design)
+            self.draw_modules()
+            if layout is not None:self.visual.sync(session,layout)
+            self.tabs.select(self.visual_tab if layout is not None else self.design)
             self.notify("Project and preset restored. Rebuild to qualify; imported binaries are not loaded.")
         except Exception as exc:self.notify(str(exc),True)
+    def adopt_visual_session(self,session):
+        if self.busy:return
+        if self.session and not messagebox.askyesno("Open project","Replace the in-memory project? Save it first to keep it.",parent=self.root):return
+        self.stop_audio();self.latest_audio=None;self.session=session
+        self.prompt.delete(0,'end');self.prompt.insert(0,session.prompt)
+        self.draw_modules();self.tabs.select(self.design)
+        self.notify("Native project opened. Build/optimize, audition or export using the installed kit.")
+
     def draw_modules(self):
         for child in self.modules.winfo_children():child.destroy()
         for col in range(3):self.modules.columnconfigure(col,weight=0,uniform="",minsize=0)
@@ -181,6 +202,9 @@ class StudioApp:
         self.summary.configure(text=f"{m['program_registers']} instructions / 4 live controls / ORIGINAL SIGNAL" if signal else f"{len(m['chain'])} stages   /   {len(m['parameters'])} live controls   /   {m['variant']}")
         lookup={p['id']:p for p in m['parameters']}
         hints=control_hints(self.session.spec['source']) if signal else {}
+        if signal:
+            from .studio_visual import signal_hints
+            hints.update(signal_hints(self.session))
         used=set(self.session.program[16+i*12+3] for i in range(self.session.program[8]) if self.session.program[16+i*12]==2) if signal else set()
         modules=[{'family':'SIGNAL PROGRAM','source':'original equation','controls':[{'id':p['id'],'label':p['label']} for p in m['parameters']]}] if signal else m['editor_contract']['module_order']
         for i,module in enumerate(modules):
@@ -230,6 +254,7 @@ class StudioApp:
                 source.configure(yscrollcommand=scroll.set)
                 source.insert("1.0",self.session.spec["source"].split("\n# Forge",1)[0]);source.configure(state="disabled");source.pack(side="left",fill="both",expand=True)
                 self.label(controls_panel,"Unused slots are reserved for stable native IDs.",color=MUTED,size=9,wraplength=300,justify="left").pack(anchor="w",padx=12,pady=(8,4))
+        self.visual.sync(self.session);self.graph.sync(self.session)
     def start(self,kind,work):
         if self.busy:return
         self.busy=True;self.create_btn.configure(state="disabled");self.build_btn.configure(state="disabled")
