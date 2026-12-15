@@ -198,7 +198,7 @@ def emit_adapter(folder):
     """Generate static host bridge source with isolated legacy signal symbols."""
     p=Path(folder);emit(p)
     cpp=p/'unified.cpp'
-    symbols=('create_at_rate','create','destroy','set','process32','process64')
+    symbols=('create_at_rate','create','destroy','set','process32','process64','read_state')
     prefix=''.join('#define forge_signal_'+s+' forge_unified_signal_'+s+'\n' for s in symbols)
     cpp.write_text(prefix+cpp.read_text(encoding='utf-8'),encoding='utf-8')
     (p/'ForgeUnifiedProduct.h').write_text('''#pragma once
