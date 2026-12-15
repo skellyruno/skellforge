@@ -11,6 +11,8 @@ on:
       - 'skellforge/factory_capability_synthesis.py'
       - 'skellforge/factory_capability_registry.py'
       - 'skellforge/factory_abstraction.py'
+      - 'skellforge/factory_transformations.py'
+      - 'tests/test_transformations.py'
       - 'tests/test_abstraction.py'
       - 'tests/test_capability_synthesis.py'
       - 'tests/generalization_oracles.py'
@@ -71,3 +73,6 @@ jobs:
 
       - name: Verify recurrent automatic differentiation and exact normalization
         run: python -m unittest discover -s tests -p test_abstraction.py -v
+
+      - name: Verify transformation contracts and minimal-order selection
+        run: python -m unittest discover -s tests -p test_transformations.py -v

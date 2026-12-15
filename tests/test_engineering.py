@@ -311,3 +311,25 @@ extern "C" double forge_measure(void* h,unsigned blocks) noexcept {
             print('PASS recursive abstraction',family['sha256'],'linear',report['baseline_errors'],
                   'nonlinear',report['accepted_errors'],'semantic error',report['native_reference_error'],
                   'simplification',report['simplification_error'],'cases',report['semantic_cases'],flush=True)
+            # Qualify moving a pure activation across the history register.
+            # Retain baseline when timing improvement is not reproducible.
+            from skellforge.factory_transformations import discover as discover_transform,qualify_transformation
+            transform=discover_transform(report['accepted_descriptor'],measure)
+            self.assertEqual(transform['plan']['baseline']['tanh_instructions'],2)
+            self.assertEqual(transform['plan']['selected']['tanh_instructions'],1)
+            transformed=qualify_transformation(render,measure,transform,
+                [nonlinear(44100,6461,.78),nonlinear(96000,6462,.93)],ledger=ledger,
+                prior_inputs=abstract['plan']['training_inputs']+report['holdout_inputs'])
+            self.assertTrue(transformed['equivalent'],transformed)
+            self.assertEqual(transformed['semantic_cases'],16)
+            self.assertLessEqual(transformed['max_native_difference'],1e-10)
+            self.assertLessEqual(transformed['max_reference_difference'],1e-10)
+            self.assertEqual(transformed['accepted'],transformed['challenger'] if transformed['promoted'] else transformed['baseline'])
+            tk=reopened.append({'release_qualified':False,'plan':transform,'result':transformed},(key,))
+            self.assertIn(key,reopened.read()[tk]['parents'])
+            print('PASS qualified state transformation',
+                  'tanh',transformed['baseline']['tanh_instructions'],transformed['challenger']['tanh_instructions'],
+                  'registers',transformed['baseline']['registers'],transformed['challenger']['registers'],
+                  'semantic cases',transformed['semantic_cases'],'max difference',transformed['max_native_difference'],
+                  'reference',transformed['max_reference_difference'],'promoted',transformed['promoted'],
+                  'timing',transformed['timing'],flush=True)

@@ -97,6 +97,20 @@ def semantic_check(render,frozen,rates):
         if not qualify(render,g['capsule'],rate):raise ValueError('Adversarial partition failure')
     return {'cases':cases,'max_absolute_error':worst,'passed':cases>0 and worst<=1e-10}
 
+def select_recurrence(rows):
+    """Prefer the minimal model within a fixed numerical error tolerance.
+    No holdout data, no coefficient truncation, no approximate equivalence
+    claim. A stronger material fit always wins.
+    """
+    candidates=list(rows)
+    if not candidates:raise ValueError('No recurrence candidates')
+    best=min(r['error'] for r in candidates)
+    near=[r for r in candidates if r['error']<=best+1e-12]
+    def rank(r):
+        nx,ny=r.get('input_order',0),r.get('output_order',0)
+        return (nx+ny,r.get('family')!='prior-grammar',r['error'],r['sha256'])
+    return min(near,key=rank)
+
 def synthesize(render,benchmark,failed_plan,failed_assessment,training,*,max_ns_per_frame=100000.):
     """Use fresh training only. Compare the frozen failed architecture with
     all certified FIR/ARX structures through order two. Fit uses observed
@@ -134,14 +148,13 @@ def synthesize(render,benchmark,failed_plan,failed_assessment,training,*,max_ns_
         row=_row([Stage('capability','signal',cap.source())],'recurrence',render,benchmark,train,max_ns_per_frame)
         row.update({'descriptor':d,'input_order':nx,'output_order':ny})
         rows.append(row)
-    def rank(r):return (r['error'],r.get('input_order',0)+r.get('output_order',0),r['sha256'])
-    baseline=min((r for r in rows if r['within_cost'] and r.get('output_order',0)<=1),key=rank)
-    selected=min((r for r in rows if r['within_cost']),key=rank)
+    baseline=select_recurrence(r for r in rows if r['within_cost'] and r.get('output_order',0)<=1)
+    selected=select_recurrence(r for r in rows if r['within_cost'])
     data={'schema':1,'parent_plan':failed_plan['sha256'],'parent_assessment':_hash(a),
           'grammar_sha256':p['grammar_sha256'],'training_inputs':sorted(seen),
           'training_fixtures':[target_digest(*v) for v in train],'max_ns_per_frame':max_ns_per_frame,
           'prior':rows[0],'baseline':baseline,'selected':selected,'native_candidates':len(rows),
-          'rejected':rejected,'trials':rows,'structural_attempts':9}
+          'rejected':rejected,'trials':rows,'structural_attempts':9,'selection_error_tolerance':1e-12}
     return {'plan':data,'sha256':_hash(data)}
 
 def qualify_synthesis(render,benchmark,frozen,holdout,*,ledger):
