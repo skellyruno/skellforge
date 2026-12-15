@@ -7,3 +7,6 @@ R1 verified 141 official validator checks, 144 independent loaded host cases, 15
 
 ## R4
 Veil is a fourth, separately identified effect: TPT state-variable parametric bell, 100–8000 Hz center frequency, Q .5–4, ±12 dB full-mix center gain, wet mix. Three authored presets plus default. Independent direct C++ reference, analytical center-gain and unity tests across four rates. Existing Ember, Strike and Ghost exact R3 capsule hashes are pinned by regression test (verified artifacts, not reconstructed identities). No sound or state change to those products. Not a multiband or listening-qualified EQ. R3 actual stress: 25,920,000 frames, 270,000 callbacks, one Ember wall deadline exceedance (3.3649 ms at 96k/128); do not infer its cause. Native R4 qualification pending.
+
+## R5
+R4 Veil native validation passed with all four catalog products. Grasp adds a distinct independent-channel peak compressor with exponential attack/release envelope, fixed 2:1 above-threshold steady-state law at full depth and depth control; no lookahead, stereo linking, variable ratio, makeup or sidechain. Test exact DC transfer, unity at zero depth, attack/release ordering and finite output at four rates. Preserve all four R4 capsule identities via hashes. New preset projects are authored starting points, not listening-approved. R5 native qualification pending.

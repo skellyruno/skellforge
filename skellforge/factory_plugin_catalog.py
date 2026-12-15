@@ -89,6 +89,25 @@ CATALOG={
     return clean(x+clean(clean(clean(p[3]*clean(gain-1.))*k)*v1));
 ''',
     },
+    'grasp':{
+        'name':'Skell Forge Grasp','uuid':'d1ac67b4-8e25-4e96-a9f2-79f36d6b6505',
+        'description':'Independent-channel peak-envelope downward compressor, fixed 2:1 law at full depth, no lookahead.',
+        'labels':['Threshold','Depth','Attack','Release'],
+        'ranges':['-30–-6 dBFS threshold','0–100% reduction depth','1–30 ms attack time constant','30–300 ms release time constant'],
+        'defaults':[.5,.85,.18,.25],
+        'source':'t0=exp(-3.4538776394910684+2.763102111592855*p0); t1=exp(-dt/(.001+.029*p2)); t2=exp(-dt/(.03+.27*p3)); t3=abs(x); t4=t3*(1-t1)+s0*t1; t5=t3*(1-t2)+s0*t2; t6=max(t4,t5); t7=sqrt(t0/max(t0,t6)); out=x*(1-p1+p1*t7); s0=t6',
+        'reference':r'''
+    const auto threshold=std::exp(-3.4538776394910684+2.763102111592855*p[0]);
+    const auto attack=std::exp(-s.dt/(.001+.029*p[2]));
+    const auto release=std::exp(-s.dt/(.03+.27*p[3]));
+    const auto mag=std::abs(x),previous=s.first[ch];
+    const auto coefficient=mag>previous?attack:release;
+    const auto envelope=clean(clean(mag*(1.-coefficient))+clean(previous*coefficient));
+    s.first[ch]=envelope;
+    const auto gain=std::sqrt(threshold/std::max(threshold,envelope));
+    return clean(x*(1.-p[1]+p[1]*gain));
+''',
+    },
 }
 # Display-only mappings, normalized DSP/automation and state remain unchanged.
 DISPLAY={
@@ -96,6 +115,7 @@ DISPLAY={
     'strike':[('%',-100.,100.),('ms',1.,10.),('ms',20.,200.),('%',0.,100.)],
     'ghost':[('ms',15.,200.),('%',0.,100.),('ms',.1,1.1),('x',.5,1.5)],
     'veil':[('Hz',100.,8000.),('x',.5,4.),('dB',-12.,12.),('%',0.,100.)],
+    'grasp':[('dB',-30.,-6.),('%',0.,100.),('ms',1.,30.),('ms',30.,300.)],
 }
 # Authored starting points, not listening-approved or automatically mastered.
 BANK={
@@ -103,6 +123,7 @@ BANK={
     'strike':{'Drum Attack':(.9,.1,.45,.85),'Soft Transients':(.15,.2,.35,.7),'Gentle Punch':(.65,.35,.25,.45)},
     'ghost':{'Vocal Slap':(.33,.22,.35,.5),'Short Room':(.08,.18,.6,.5),'Dark Echo':(.82,.35,.8,.45)},
     'veil':{'Low Mid Relief':(.025,.25,.32,1.),'Presence':(.43,.13,.68,.8),'Focused Cut':(.18,.85,.12,1.)},
+    'grasp':{'Vocal Control':(.42,.85,.28,.38),'Drum Tame':(.37,1.,.05,.12),'Gentle Leveling':(.54,.55,.48,.6)},
 }
 def preset_bank(key):
     d=CATALOG[key]

@@ -41,6 +41,7 @@ class CatalogContracts(unittest.TestCase):
             'ember':'114073a0ee4c94e2335a528fa0f729f93c37bcfcb39aa63fbc36b4c4c43fc902',
             'strike':'35c8aa0cf193f5f159d48ba8257622638caeb0655da5b8af0dea1bb08a7eea8f',
             'ghost':'2ea076f139a0532c43888ce3aa3ee8fa93e33722d344ed1b8ca6f3e6ad2fed17',
+            'veil':'1f347f4c93ed30be1b94c957a4a26259ebc5797771368c7ade1d5bed6c140515',
         }
         for key,digest in expected.items():
             self.assertEqual(hashlib.sha256(session(key).capsule()).hexdigest(),digest,key)
@@ -60,3 +61,23 @@ class CatalogContracts(unittest.TestCase):
             for params in ((freq,.5,.5,1.),(freq,.5,1.,0.)):
                 y=reference(s.program,x,params,rate=rate)
                 self.assertLess(max(abs(a-b) for a,b in zip(x,y)),1e-12)
+
+    def test_grasp_transfer_and_time_constants(self):
+        s=session('grasp')
+        for rate in (44100,48000,96000,192000):
+            threshold=10**(-18/20)
+            for amp in (.05,.25,.8):
+                x=[amp]*int(.2*rate)
+                y=reference(s.program,x,(.5,1.,0.,0.),rate=rate)
+                expected=amp*math.sqrt(threshold/max(threshold,amp))
+                self.assertAlmostEqual(y[-1],expected,delta=1e-8)
+                self.assertTrue(all(0<=v<=amp+1e-12 for v in y))
+            n=int(.1*rate)
+            x=[.8]*n+[.05]*n
+            fast=reference(s.program,x,(.5,1.,0.,0.),rate=rate)
+            slow=reference(s.program,x,(.5,1.,1.,1.),rate=rate)
+            k=int(.005*rate)
+            self.assertLess(fast[k],slow[k])
+            self.assertGreater(fast[n+k],slow[n+k])
+            neutral=reference(s.program,x,(.5,0.,.5,.5),rate=rate)
+            self.assertEqual(neutral,x)
