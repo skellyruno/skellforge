@@ -234,3 +234,18 @@ class Compiled(unittest.TestCase):
         with self.assertRaises(ValueError):adaptive_qualify(render_adaptive,frozen_adaptive,[fixture(48000,23),fixture(96000,37)])
         print('PASS adaptive dynamics',cases,'native cases; modes',[(v['mode'],v['worst']) for v in frozen_adaptive['plan']['trials']],
               'selected',frozen_adaptive['plan']['selected'],'makeup proposal',frozen_adaptive['plan']['makeup_db'],'result',adaptive_result,flush=True)
+        # Audio values can exceed full scale internally. A sum-before-scale
+        # hybrid detector clips its intermediate at the IR's +/-32 bound.
+        # Exercise the actual full sanitized input domain separately from
+        # the discovery objective; never use the latter holdouts for tuning.
+        headroom_cases=0
+        for mode in MODES:
+            for rate in (48000,96000):
+                n=4096
+                l=[31.5 if i<2048 else .02 for i in range(n)]
+                r=[-28. if i<1536 else 29. if i<3072 else -.02 for i in range(n)]
+                for bits in (32,64):
+                    a=render_adaptive(mode,0.,rate,l,r,SOFT_DEFAULTS,block=17,bits=bits,verify=True)
+                    b=render_adaptive(mode,0.,rate,l,r,SOFT_DEFAULTS,block=256,bits=bits,verify=True)
+                    self.assertEqual(a,b);headroom_cases+=2
+        print('PASS adaptive dynamics full sanitized-domain headroom',headroom_cases,'native cases',flush=True)

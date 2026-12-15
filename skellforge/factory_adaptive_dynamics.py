@@ -25,7 +25,7 @@ def source(mode,makeup_db=0.):
     # +/-32. This preserves the energy estimator's domain even at peak 32.
     attack='(.001+.029*p2)/t5' if mode.endswith('adaptive') else '.001+.029*p2'
     release='(.03+.27*p3)*(1+2*s1)' if mode.endswith('adaptive') else '.03+.27*p3'
-    detector={'rms-fixed':'t4','peak-adaptive':'t1','hybrid-adaptive':'(t1+t4)*.5'}[mode]
+    detector={'rms-fixed':'t4','peak-adaptive':'t1','hybrid-adaptive':'t1*.5+t4*.5'}[mode]
     w=6*math.log(10)/20
     return (
         't0=-3.4538776394910684+2.763102111592855*p0; t1=stereo_peak; '
