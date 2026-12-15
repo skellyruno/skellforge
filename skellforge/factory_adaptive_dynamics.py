@@ -34,9 +34,9 @@ def source(mode,makeup_db=0.):
         f't6={detector}; t7=exp(-dt/({attack})); t8=exp(-dt/({release})); '
         't9=max(t6*(1-t7)+s0*t7,t6*(1-t8)+s0*t8); t10=log(t9)-t0; '
         f't11=max(0,t10+{w/2:.17g}); t12=min(t11,{w:.17g}); '
-        f't13=exp(-(1-1/(1+7*p1))*(t12*t12/{2*w:.17g}+max(0,t11-{w:.17g}))); '
+        f't13=exp((1/(1+7*p1)-1)*(t12*t12/{2*w:.17g}+max(0,t11-{w:.17g}))); '
         't14=exp(-dt/.003); t15=(1-t14)*(1-t13)+t14*s1; '
-        f'out=x*(1-t15)*{makeup:.17g}; s0=t9; s1=t15; s2=t3'
+        f'out=x*(1-t15){"*"+format(makeup,".17g") if makeup_db else ""}; s0=t9; s1=t15; s2=t3'
     )
 
 def session(mode,makeup_db=0.):

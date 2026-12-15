@@ -224,6 +224,10 @@ struct Program{
     std::array<bool,limit> invariant{};
     std::array<unsigned,limit> dynamic{};
     unsigned dynamicCount=0,delayCount=0;
+#if defined(FORGE_SIGNAL_STEREO_SHARE) && !defined(FORGE_SIGNAL_NO_HOIST)
+    std::array<unsigned,limit> rightDynamic{};
+    unsigned rightCount=0;
+#endif
     std::array<unsigned,limit> delayIndex{};
     std::array<Delay,4> delays;
 };
@@ -234,6 +238,41 @@ std::uint32_t crc(const unsigned char* p,std::size_t n)noexcept{
 std::uint32_t u32(const unsigned char* p)noexcept{return std::uint32_t(p[0])|(std::uint32_t(p[1])<<8)|(std::uint32_t(p[2])<<16)|(std::uint32_t(p[3])<<24);}
 double f64(const unsigned char* p)noexcept{std::uint64_t b=0;for(unsigned i=0;i<8;++i)b|=std::uint64_t(p[i])<<(8*i);double x;std::memcpy(&x,&b,8);return x;}
 bool binary(unsigned op)noexcept{return (op>=4&&op<=7)||op==10||op==11||op==16||op==19;}
+#if defined(FORGE_SIGNAL_STEREO_SHARE) && !defined(FORGE_SIGNAL_NO_HOIST)
+// Greatest fixed point: zero-initialized state slots remain equal across
+// channels only if their simultaneous update depends on shared values.
+// Local input and channel-owned delay history are never shareable. Cyclic
+// dependencies are eliminated transitively when any slot is channel-local.
+// The proof applies to the existing finite sanitizer and exact instruction
+// order, with identical parameter events on both channels.
+void planStereo(Program& p)noexcept{
+    std::array<bool,4> sharedState{true,true,true,true};
+    std::array<bool,limit> shared{};
+    auto classify=[&]()noexcept{
+        for(unsigned i=0;i<p.n;++i){
+            const auto& r=p.code[i];
+            if(p.invariant[i]||r.op==20)shared[i]=true;
+            else if(r.op==1||r.op==16||r.op==19)shared[i]=false;
+            else if(r.op==3)shared[i]=sharedState[r.slot];
+            else shared[i]=shared[r.a]&&(!binary(r.op)||shared[r.b]);
+        }
+    };
+    if(p.usesStereoPeak){
+        bool changed;
+        do{
+            classify();changed=false;
+            for(unsigned i=0;i<4;++i)if(sharedState[i]&&p.updates[i]!=no&&!shared[p.updates[i]]){
+                sharedState[i]=false;changed=true;
+            }
+        }while(changed);
+        classify();
+    }
+    for(unsigned j=0;j<p.dynamicCount;++j){
+        const auto i=p.dynamic[j];
+        if(!shared[i])p.rightDynamic[p.rightCount++]=i;
+    }
+}
+#endif
 bool decode(Program& p,const unsigned char* data,std::size_t bytes)noexcept{
     if(!data||bytes<32||bytes>16+12*limit+4||(std::memcmp(data,"SKSIG001",8)!=0&&std::memcmp(data,"SKSIG002",8)!=0&&std::memcmp(data,"SKSIG003",8)!=0&&std::memcmp(data,"SKSIG004",8)!=0&&std::memcmp(data,"SKSIG005",8)!=0)||crc(data,bytes-4)!=u32(data+bytes-4))return false;
     const unsigned maxOp=std::memcmp(data,"SKSIG005",8)==0?21u:std::memcmp(data,"SKSIG004",8)==0?19u:std::memcmp(data,"SKSIG003",8)==0?16u:std::memcmp(data,"SKSIG002",8)==0?15u:13u;
@@ -251,6 +290,9 @@ bool decode(Program& p,const unsigned char* data,std::size_t bytes)noexcept{
         p.invariant[i]=v.op==0||v.op==2||v.op==14||(v.op>=4&&v.op!=14&&v.op!=16&&v.op!=19&&v.op!=20&&p.invariant[v.a]&&(!binary(v.op)||p.invariant[v.b]));
         if(!p.invariant[i])p.dynamic[p.dynamicCount++]=i;
     }
+#if defined(FORGE_SIGNAL_STEREO_SHARE) && !defined(FORGE_SIGNAL_NO_HOIST)
+    planStereo(p);
+#endif
     return true;
 }
 // Every register is assigned before its use. Cached values are invariant
@@ -285,9 +327,19 @@ double tick(Program& p,double x,unsigned channel)noexcept{
 #ifdef FORGE_SIGNAL_NO_HOIST
     for(unsigned i=0;i<p.n;++i)p.registers[i]=instruction(p,i,x,channel);
 #else
+#ifdef FORGE_SIGNAL_STEREO_SHARE
+    // Left executes the complete dynamic schedule. Its shared registers
+    // remain valid for the right channel in this same sample frame.
+    const auto& schedule=channel?p.rightDynamic:p.dynamic;
+    const auto count=channel?p.rightCount:p.dynamicCount;
+    for(unsigned j=0;j<count;++j){
+        const auto i=schedule[j];p.registers[i]=instruction(p,i,x,channel);
+    }
+#else
     for(unsigned j=0;j<p.dynamicCount;++j){
         const auto i=p.dynamic[j];p.registers[i]=instruction(p,i,x,channel);
     }
+#endif
 #endif
     for(unsigned i=0;i<4;++i)if(p.updates[i]!=no)p.states[channel][i]=p.registers[p.updates[i]];
     return p.registers[p.out];

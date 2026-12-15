@@ -249,3 +249,79 @@ class Compiled(unittest.TestCase):
                     b=render_adaptive(mode,0.,rate,l,r,SOFT_DEFAULTS,block=256,bits=bits,verify=True)
                     self.assertEqual(a,b);headroom_cases+=2
         print('PASS adaptive dynamics full sanitized-domain headroom',headroom_cases,'native cases',flush=True)
+        # Keep the optimization opt-in until actual native A/B qualifies it.
+        # Same compiler flags and source except a single schedule macro.
+        import time,statistics
+        opt_src=root/'shared-source';emit(opt_src)
+        with (opt_src/'CMakeLists.txt').open('a',encoding='utf-8') as cm:
+            cm.write('\ntarget_compile_definitions(forge-signal PRIVATE FORGE_SIGNAL_STEREO_SHARE=1)\n')
+        subprocess.run(['cmake','-S',str(opt_src),'-B',str(root/'shared-build')]+(['-A','x64'] if os.name=='nt' else ['-DCMAKE_BUILD_TYPE=Release']),check=True)
+        subprocess.run(['cmake','--build',str(root/'shared-build'),'--config','Release'],check=True)
+        opt=c.CDLL(str(next((root/'shared-build').rglob('forge-signal.dll' if os.name=='nt' else 'libforge-signal.so'))))
+        for lib in (d,opt):
+            lib.forge_signal_capsule_create.argtypes=[c.c_double,c.c_size_t,c.c_void_p,c.c_size_t];lib.forge_signal_capsule_create.restype=c.c_void_p
+            lib.forge_signal_capsule_destroy.argtypes=[c.c_void_p];lib.forge_signal_capsule_destroy.restype=None
+            lib.forge_signal_capsule_read_state.argtypes=[c.c_void_p,c.c_uint,c.c_uint,c.POINTER(c.c_double)];lib.forge_signal_capsule_read_state.restype=c.c_int
+        def native(lib,s,rate,block,bits,signal,events):
+            T=c.c_float if bits==32 else c.c_double;P=c.POINTER(T)
+            fn=getattr(lib,'forge_signal_capsule_process'+str(bits));fn.argtypes=[c.c_void_p,c.POINTER(P),c.POINTER(P),c.c_size_t,c.POINTER(Event),c.c_uint];fn.restype=c.c_int
+            blob=s.capsule();h=lib.forge_signal_capsule_create(rate,block,blob,len(blob));self.assertTrue(h)
+            n=len(signal[0]);l,r,u,v=(T*n)(*signal[0]),(T*n)(*signal[1]),(T*n)(),(T*n)()
+            ids=list(s.values);states=[]
+            try:
+                for start in range(0,n,block):
+                    end=min(n,start+block)
+                    items=[Event(k-start,ids[j],value) for k,rows in sorted(events.items()) if start<=k<end for j,value in rows]
+                    buf=(Event*len(items))(*items);ptr=lambda z:c.cast(c.byref(z,start*c.sizeof(T)),P)
+                    self.assertEqual(fn(h,(P*2)(ptr(l),ptr(r)),(P*2)(ptr(u),ptr(v)),end-start,buf,len(items)),1)
+                    for ch in (0,1):
+                        for slot in range(4):
+                            val=c.c_double();self.assertEqual(lib.forge_signal_capsule_read_state(h,ch,slot,c.byref(val)),1);states.append(val.value)
+                return bytes(u)+bytes(v),states
+            finally:lib.forge_signal_capsule_destroy(h)
+        # Include transitive and cyclic state dependence, local delay
+        # ownership, non-shared input, unused state and actual Pro program.
+        programs=[soft_session(),SignalSession('t0=stereo_peak*.25+s0*.75; out=x*t0; s0=t0'),
+            SignalSession('t0=stereo_peak*.2+s0*.5+s1*.2; out=t0+x; s0=t0; s1=x*.1+s1*.7'),
+            SignalSession('t0=stereo_peak*.2+s0*.5; out=t0+s1+x; s0=s1*.5+t0; s1=s0*.5+x*.1'),
+            SignalSession('t0=delay(stereo_peak,.002); out=x+t0+s0; s0=t0*.1+s0*.5'),
+            SignalSession('out=x*p0+s0*.7; s0=x*p0+s0*.7')]
+        n=2049
+        l=[.71*math.sin(.17*i) for i in range(n)];r=[.13*math.cos(.07*i) for i in range(n)]
+        l[7]=float('nan');r[19]=float('inf')
+        events={0:((0,.2),),501:((1,.9),(2,.4)),1701:((0,.8),)}
+        equivalent=0
+        for s in programs:
+            for rate in (48000,96000):
+                for block in (17,256):
+                    for bits in (32,64):
+                        self.assertEqual(native(d,s,rate,block,bits,(l,r),events),native(opt,s,rate,block,bits,(l,r),events))
+                        equivalent+=1
+        # Five alternating, prepared 32-bit timing pairs per rate. Render
+        # identical repeated stereo workloads, reuse state and buffers.
+        def prepared(lib,rate):
+            T=c.c_float;P=c.POINTER(T);fn=lib.forge_signal_capsule_process32
+            fn.argtypes=[c.c_void_p,c.POINTER(P),c.POINTER(P),c.c_size_t,c.POINTER(Event),c.c_uint];fn.restype=c.c_int
+            frames=4096;blob=soft_session().capsule()
+            h=lib.forge_signal_capsule_create(rate,frames,blob,len(blob));self.assertTrue(h)
+            l=(T*frames)(*[.72*math.sin(.13*i) for i in range(frames)]);r=(T*frames)(*[.09*math.cos(.07*i) for i in range(frames)])
+            a,b=(T*frames)(),(T*frames)();ip=(P*2)(l,r);op=(P*2)(a,b)
+            def measure():
+                for _ in range(4):self.assertEqual(fn(h,ip,op,frames,None,0),1)
+                start=time.perf_counter_ns()
+                for _ in range(32):self.assertEqual(fn(h,ip,op,frames,None,0),1)
+                return (time.perf_counter_ns()-start)/(frames*32)
+            return h,measure
+        timings=[]
+        for rate in (48000,96000):
+            bh,bm=prepared(d,rate);oh,om=prepared(opt,rate)
+            try:
+                aa=[];bb=[]
+                for rep in range(5):
+                    if rep%2:bb.append(om());aa.append(bm())
+                    else:aa.append(bm());bb.append(om())
+                timings.append({'rate':rate,'baseline_ns_frame':aa,'shared_ns_frame':bb,
+                                'ratio':statistics.median(bb)/statistics.median(aa)})
+            finally:d.forge_signal_capsule_destroy(bh);opt.forge_signal_capsule_destroy(oh)
+        print('PASS shared stereo schedule',equivalent,'bit-identical output/state cases; timings',timings,
+              'performance_gate',all(v['ratio']<=.95 for v in timings),flush=True)
