@@ -175,6 +175,7 @@ class StudioApp:
         except Exception as exc:self.notify(str(exc),True)
     def draw_modules(self):
         for child in self.modules.winfo_children():child.destroy()
+        for col in range(3):self.modules.columnconfigure(col,weight=0,uniform="",minsize=0)
         m=self.session.manifest
         signal=isinstance(self.session,SignalSession)
         self.summary.configure(text=f"{m['program_registers']} instructions / 4 live controls / ORIGINAL SIGNAL" if signal else f"{len(m['chain'])} stages   /   {len(m['parameters'])} live controls   /   {m['variant']}")
@@ -184,15 +185,20 @@ class StudioApp:
         modules=[{'family':'SIGNAL PROGRAM','source':'original equation','controls':[{'id':p['id'],'label':p['label']} for p in m['parameters']]}] if signal else m['editor_contract']['module_order']
         for i,module in enumerate(modules):
             panel=tk.Frame(self.modules,bg=PANEL,highlightthickness=1,highlightbackground=LINE)
-            panel.grid(row=i//3,column=i%3,sticky="nsew",padx=6,pady=5)
+            panel.grid(row=i//3,column=i%3,columnspan=3 if signal else 1,sticky="nsew",padx=6,pady=5)
             self.modules.columnconfigure(i%3,weight=1,uniform="module")
             head=tk.Frame(panel,bg=RAISED);head.pack(fill="x")
             title={"pitch":"PITCH CORRECTION","bell-eq":"PARAMETRIC EQ"}.get(module["family"],module["family"].upper())
             self.label(head,f"{i+1:02d}  {title}",color=GREEN,bold=True,size=11).pack(side="left",padx=10,pady=8)
             self.label(head,module['source'],color=MUTED,size=9).pack(side="right",padx=10)
+            body=tk.Frame(panel,bg=PANEL);body.pack(fill="x",expand=True)
+            if signal:
+                body.columnconfigure(0,weight=1,uniform="signal");body.columnconfigure(1,weight=1,uniform="signal")
+                controls_panel=tk.Frame(body,bg=PANEL);controls_panel.grid(row=0,column=0,sticky="nsew",padx=(0,6),pady=8)
+            else:controls_panel=body
             for entry in module['controls']:
                 p=lookup[entry['id']]
-                line=tk.Frame(panel,bg=PANEL);line.pack(fill="x",padx=12,pady=4)
+                line=tk.Frame(controls_panel,bg=PANEL);line.pack(fill="x",padx=12,pady=4)
                 hint=hints.get(int(entry['label'][1])) if signal else None
                 active=not signal or int(entry['label'][1]) in used
                 label=hint[0] if hint else entry['label'] if active else entry['label']+' (unused)'
@@ -216,11 +222,14 @@ class StudioApp:
                 else:scale.state(["disabled"]);value.configure(text="Reserved",fg=MUTED)
             self.label(panel,"",size=2).pack()
             if signal:
-                details=tk.Frame(panel,bg=BG);details.pack(fill="x",padx=10,pady=(4,10))
+                details=tk.Frame(body,bg=BG);details.grid(row=0,column=1,sticky="nsew",padx=(6,10),pady=8)
                 self.label(details,"SIGNAL SOURCE  /  READ ONLY",color=GREEN,bold=True,size=9).pack(anchor="w",padx=10,pady=(8,4))
-                source=tk.Text(details,bg=BG,fg=MUTED,relief="flat",height=6,font=("Consolas",10),wrap="word",padx=10,pady=6)
-                source.insert("1.0",self.session.spec["source"].split("\n# Forge",1)[0]);source.configure(state="disabled");source.pack(fill="x")
-                self.label(details,"Unused slots stay reserved for stable native parameter identity.",color=MUTED,size=9).pack(anchor="w",padx=10,pady=(0,8))
+                source_frame=tk.Frame(details,bg=BG);source_frame.pack(fill="both",expand=True,padx=6)
+                source=tk.Text(source_frame,bg=BG,fg=MUTED,relief="flat",height=8,width=28,font=("Consolas",10),wrap="char",padx=10,pady=6)
+                scroll=ttk.Scrollbar(source_frame,orient="vertical",command=source.yview,style="Forge.Vertical.TScrollbar");scroll.pack(side="right",fill="y")
+                source.configure(yscrollcommand=scroll.set)
+                source.insert("1.0",self.session.spec["source"].split("\n# Forge",1)[0]);source.configure(state="disabled");source.pack(side="left",fill="both",expand=True)
+                self.label(controls_panel,"Unused slots are reserved for stable native IDs.",color=MUTED,size=9,wraplength=300,justify="left").pack(anchor="w",padx=12,pady=(8,4))
     def start(self,kind,work):
         if self.busy:return
         self.busy=True;self.create_btn.configure(state="disabled");self.build_btn.configure(state="disabled")
