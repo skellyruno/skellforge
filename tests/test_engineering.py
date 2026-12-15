@@ -110,3 +110,42 @@ extern "C" double forge_measure(void* h,unsigned blocks) noexcept {
         print('PASS autonomous native campaign',q['candidate_count'],q['baseline_holdout'],q['accepted_holdout'],
               'ns/frame',q['baseline']['ns_per_frame'],q['accepted']['ns_per_frame'],
               'compiler registers',raw[8],opt[8],'Pareto',len(q['pareto']),flush=True)
+        # The exact V37 primitive bank is frozen before the test-only oracle
+        # supplies audio. The solver has no target name or reference source.
+        from skellforge.factory_generalization import grammar,plan,assess,HoldoutLedger
+        from generalization_oracles import TASKS,fixture as external
+        import hashlib,json
+        frozen_grammar=grammar()
+        fingerprint=hashlib.sha256(json.dumps(frozen_grammar,sort_keys=True,separators=(',',':'),
+                                               allow_nan=False).encode()).hexdigest()
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger=HoldoutLedger(tmp)
+            results=[]
+            for i,task in enumerate(TASKS):
+                training=[external(task,48000,.15+i,700,.79)]
+                frozen=plan(render,measure,training,budget=48)
+                self.assertEqual(frozen['plan']['grammar_sha256'],fingerprint)
+                self.assertGreater(frozen['plan']['single_candidates'],40)
+                self.assertLessEqual(frozen['plan']['composition_attempts'],48)
+                # No holdout data is supplied until the plan is frozen.
+                held=[external(task,44100,.73+i,1100,.64),external(task,96000,1.31+i,510,.88)]
+                result=assess(render,frozen,held,ledger=ledger)
+                self.assertEqual(result['solved'],max(result['accepted_errors'])<=.05)
+                self.assertTrue(all(b<=a+1e-9 for a,b in zip(result['baseline_errors'],result['accepted_errors'])))
+                self.assertEqual(result['plan_sha256'],frozen['sha256'])
+                if result['promoted']:
+                    self.assertLess(max(result['accepted_errors']),.95*max(result['baseline_errors']))
+                    self.assertEqual(len(result['accepted_stages']),2)
+                if task=='fractional_echo':
+                    self.assertFalse(result['solved'],'Grammar lacks delayed waveform history')
+                with self.assertRaisesRegex(ValueError,'spent'):assess(render,frozen,held,ledger=HoldoutLedger(tmp))
+                with self.assertRaisesRegex(ValueError,'Previously used'):assess(render,frozen,training)
+                corrupt={'plan':{**frozen['plan'],'budget':1},'sha256':frozen['sha256']}
+                with self.assertRaisesRegex(ValueError,'changed'):assess(render,corrupt,held)
+                results.append(result)
+                print('PASS unseen black-box challenge',task,
+                      {k:result[k] for k in ('single_candidates','candidate_count','composition_attempts',
+                                             'baseline_errors','challenger_errors','accepted_errors','promoted','solved')},
+                      'accepted',result['accepted_sha256'],flush=True)
+            print('UNSEEN suite summary',sum(r['promoted'] for r in results),'promoted',
+                  sum(r['solved'] for r in results),'under absolute error limit; grammar',fingerprint,flush=True)
