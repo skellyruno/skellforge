@@ -53,6 +53,13 @@ elif '--smoke' in sys.argv or '--instant-smoke' in sys.argv:
             from skellforge.factory_signal_design import design
             echo=design('Design: echo after 100 ms at 30% wet').session()
             er=audition(echo,p/'echo-ab',instant=True);assert er['runtime']=='bundled-signal' and er['difference_rms']>0
+            spectral=design('Design: lowpass at 1500 Hz with Q 0.707 then blend 20% dry').session()
+            cubic=design('Design: cubic delay by 12.5 ms then blend 30% dry').session()
+            for label,session in (('spectral',spectral),('cubic',cubic)):
+                assert session.program[:8]==b'SKSIG004'
+                rendered=audition(session,p/(label+'-ab'),instant=True)
+                assert rendered['runtime']=='bundled-signal' and rendered['difference_rms']>0
+                check=qualify_signal(session);assert check['cases']==16 and check['bit_exact']
             sr=audition(signal,p/'signal-ab',instant=True)
             assert sr['runtime']=='bundled-signal' and sr['difference_rms']>0
             signal.export(p/'signal.zip');assert SignalSession.open(p/'signal.zip').capsule()==signal.capsule()
@@ -62,6 +69,9 @@ elif '--smoke' in sys.argv or '--instant-smoke' in sys.argv:
                     report=export(signal,p/'signal-vst3.zip');assert report['official_validator']=='passed'
                     if verify_kit(root/'native-kit').get('signal_ir_max',2)>=3:
                         report=export(echo,p/'echo-vst3.zip');assert report['official_validator']=='passed'
+                    if verify_kit(root/'native-kit').get('signal_ir_max',2)>=4:
+                        for label,session in (('spectral',spectral),('cubic',cubic)):
+                            report=export(session,p/(label+'-vst3.zip'));assert report['official_validator']=='passed'
         with patch('skellforge.studio_app.messagebox.askyesno',return_value=True):
             app.create(True)
         app.root.update();assert len(app.session.values)==21
