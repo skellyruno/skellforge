@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'skellforge/factory_spectral_program.py'
+      - 'skellforge/factory_spectral_discovery.py'
       - 'skellforge/factory_signal_ir.py'
       - 'tests/test_spectral_program.py'
       - 'tests/test_spectral_cache.py'

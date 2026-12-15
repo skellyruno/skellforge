@@ -9,6 +9,8 @@ import tempfile
 import unittest
 from skellforge.factory_spectral_program import capsule,design_spectral,emit,choose_resolution,design_spectral_intent,optimize_spectral_intent
 
+from skellforge.factory_spectral_discovery import discover, equation, seed, _mutations
+
 class Contracts(unittest.TestCase):
     def test_design(self):
         a=design_spectral('Spectral: reduce frequencies above 3000 Hz by 24 dB with 500 Hz transition')
@@ -58,6 +60,41 @@ class Contracts(unittest.TestCase):
                 optimize_spectral_intent(render,'reduce muddiness',train,holdout,max_latency_ms=bad)
         with self.assertRaises(ValueError):
             optimize_spectral_intent(render,'reduce muddiness',train,train,max_latency_ms=25)
+
+
+    def test_discovery_generation_and_holdout_gate(self):
+        goals=('mud','harsh');g=seed(goals)
+        expressions={equation(goals,m) for m in _mutations(g,goals)}
+        self.assertGreater(len(expressions),12)
+        for expression in expressions:
+            self.assertEqual(capsule(expression)[:8],b'SKFSP001')
+        calls=[]
+        # Policy mock: reward any changed architecture on training but force
+        # its failure on holdout. Do not report this as an audio benchmark.
+        import hashlib
+        original=design_spectral_intent('reduce muddiness')['source']
+        baseline_programs={capsule(original,(p,0.,0.,1.),512)[52:-4]
+                           for p in (.25,.5,.75,.125,.375,.625,.875)}
+        def renderer(blob,rate,x):
+            n=int.from_bytes(blob[8:12],'little')
+            base=blob[52:-4] in baseline_programs
+            calls.append((rate,n))
+            factor=(.7 if base else .3) if rate==48000 else (1. if base else .1)
+            return [0.]*n+[factor*v for v in x[:-n]]
+        train=[(48000,[1.]*16,[.3]*16)]
+        held=[(44100,[.5]*16,[.5]*16)]
+        q=discover(renderer,'reduce muddiness',train,held,max_latency_ms=12,structural_budget=20)
+        self.assertFalse(q['promoted'])
+        self.assertEqual(q['accepted']['sha256'],q['baseline']['sha256'])
+        self.assertGreater(q['structural_candidates'],0)
+        self.assertEqual(sum(r==44100 for r,n in calls),2)
+        self.assertEqual(calls[-2:],[(44100,512),(44100,512)])
+        self.assertTrue(all(n==512 for _,n in calls))
+        self.assertEqual(len({r['sha256'] for r in q['trials']}),q['candidate_count'])
+        for r in q['trials']:
+            self.assertEqual(hashlib.sha256(capsule(r['source'],r['params'],r['size'])).hexdigest(),r['sha256'])
+        with self.assertRaises(ValueError):
+            discover(renderer,'reduce muddiness',train,train,max_latency_ms=12)
 
 @unittest.skipUnless(os.environ.get('FORGE_FFT_TEST'),'Dedicated native FFT qualification')
 class Native(unittest.TestCase):
@@ -155,3 +192,42 @@ class Native(unittest.TestCase):
                 self.assertTrue(all(math.isfinite(v) for v in a))
                 self.assertGreater(sum(v*v for v in a),0)
         print('PASS composed magnitude-dependent native block parity: 4 cases',flush=True)
+        # Independent multitone target: reduce narrow trouble regions while
+        # retaining nearby frequencies. Different phases/rates/frequencies
+        # in the held-out fixture; not a candidate-produced target.
+        def narrow_fixture(rate,offset,phase):
+            tones=((300+offset, .22, 10**(-12/20)),
+                   (455+offset,.17,1.),(4000+offset,.18,10**(-12/20)),
+                   (5500+offset,.16,1.),(1000,.15,1.))
+            x=[];y=[]
+            for i in range(10000):
+                env=min(1.,i/1024,(9999-i)/1024)
+                parts=[amp*math.sin(2*math.pi*f*i/rate+phase*(j+1))*env
+                       for j,(f,amp,gain) in enumerate(tones)]
+                x.append(sum(parts))
+                y.append(sum(v*t[2] for v,t in zip(parts,tones)))
+            return rate,x,y
+        q=discover(render,'reduce muddiness and tame harsh highs',
+                   [narrow_fixture(48000,0,.11)],
+                   [narrow_fixture(44100,5,.37),narrow_fixture(48000,-5,.83)],
+                   max_latency_ms=25,structural_budget=120)
+        self.assertTrue(q['discovered_architecture'],q['selected'])
+        self.assertLess(max(q['accepted_holdout_errors']),.95*max(q['baseline_holdout_errors']))
+        self.assertTrue(all(b<=a+1e-9 for a,b in zip(q['baseline_holdout_errors'],q['accepted_holdout_errors'])))
+        self.assertLessEqual(q['worst_case_latency_ms'],25)
+        self.assertFalse(q['release_qualified'])
+        accepted=q['accepted']
+        print('PASS native spectral architecture discovery',
+              {k:q[k] for k in ('candidate_count','baseline_candidates','structural_candidates',
+               'rejected_compile','baseline_holdout_errors','accepted_holdout_errors',
+               'latency_samples','discovered_architecture')},
+              'accepted',accepted,flush=True)
+        # Recreate winning exact capsule, verify native partition parity
+        # under both float precisions and stereo channel isolation.
+        p=capsule(accepted['source'],accepted['params'],accepted['size'])
+        for rate in (44100,48000,96000,192000):
+            for bits in (32,64):
+                x=narrow_fixture(rate,0,.53)[1]+[0.]*accepted['size']
+                a=render(p,rate,x,bits,17);b=render(p,rate,x,bits,256)
+                self.assertEqual(a,b)
+        print('PASS discovered capsule block parity: 8 cases',flush=True)
