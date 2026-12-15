@@ -9,6 +9,7 @@ on:
       - 'skellforge/factory_generalization.py'
       - 'skellforge/factory_failure_intelligence.py'
       - 'skellforge/factory_capability_synthesis.py'
+      - 'skellforge/factory_capability_registry.py'
       - 'tests/test_capability_synthesis.py'
       - 'tests/generalization_oracles.py'
       - 'tests/test_engineering.py'

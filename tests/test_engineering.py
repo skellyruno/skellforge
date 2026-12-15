@@ -226,3 +226,44 @@ extern "C" double forge_measure(void* h,unsigned blocks) noexcept {
                   'prior',result['prior_errors'],'baseline',result['baseline_errors'],'accepted',result['accepted_errors'],
                   'semantics',result['semantic_check'],'certificate',cap.certificate(),
                   'capability',result['accepted_capability']['sha256'],flush=True)
+            # Second qualification before a capability is admitted. Then reuse
+            # it on a new composed target without changing its coefficients.
+            from skellforge.factory_capability_registry import admit,admitted,reuse_plan,qualify_reuse
+            admission,decision=admit(render,measure,knowledge,record,
+                [recurrence_fixture(44100,6350,.71),recurrence_fixture(192000,6351,.81)],ledger=ledger)
+            self.assertTrue(decision['admitted'])
+            reopened=Knowledge(Path(tmp)/'research')
+            self.assertEqual(admitted(reopened,admission)[0],cap)
+            with self.assertRaisesRegex(ValueError,'Previously used'):
+                admit(render,measure,reopened,record,[recurrence_fixture(44100,6344,.7),
+                                                    recurrence_fixture(96000,6345,.85)],ledger=ledger)
+            with self.assertRaises(ValueError):admitted(reopened,record)
+            # A distinct target composition, independently evaluated in Python.
+            def composed(rate,seed,amp):
+                rate,x,y=recurrence_fixture(rate,seed,amp)
+                return rate,x,[.5*v+.5*v*v*v for v in y]
+            reuse=reuse_plan(render,measure,reopened,admission,[composed(48000,6360,.83)])
+            self.assertLessEqual(reuse['plan']['additional_candidates'],7)
+            newheld=[composed(44100,6361,.76),composed(96000,6362,.91)]
+            reuse_result=qualify_reuse(render,measure,reopened,reuse,newheld,ledger=ledger)
+            self.assertTrue(reuse_result['promoted'],reuse_result)
+            self.assertTrue(reuse_result['solved'])
+            self.assertLess(max(reuse_result['accepted_errors']),.05)
+            with self.assertRaisesRegex(ValueError,'spent'):
+                qualify_reuse(render,measure,reopened,reuse,newheld,ledger=ledger)
+            # A wrong-target qualification cannot admit this capability.
+            def unrelated(rate,seed,amp):
+                rate,x,_=recurrence_fixture(rate,seed,amp)
+                return rate,x,list(x)
+            rejected,rejection=admit(render,measure,reopened,record,
+                [unrelated(44100,6371,.7),unrelated(96000,6372,.8)],ledger=ledger)
+            self.assertFalse(rejection['admitted'])
+            with self.assertRaisesRegex(ValueError,'not admitted'):admitted(reopened,rejected)
+            reused_key=reopened.append({'release_qualified':False,'plan':reuse,'result':reuse_result},(admission,))
+            self.assertIn(admission,reopened.read()[reused_key]['parents'])
+            print('PASS capability admission and reuse',
+                  'admission errors',decision['result']['accepted_errors'],
+                  'reuse baseline',reuse_result['baseline_errors'],'reuse accepted',reuse_result['accepted_errors'],
+                  'baseline candidates',reuse['plan']['baseline_candidates'],
+                  'additional candidates',reuse['plan']['additional_candidates'],
+                  'wrong target rejected',not rejection['admitted'],flush=True)
