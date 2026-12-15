@@ -14,7 +14,7 @@ from .factory_engineering import qualify
 from .factory_discovery_memory import input_digest,target_digest
 
 def _fit(columns,y):
-    """Small regularized least-squares normal system with pivoting.
+    """Small least-squares normal system with pivoting.
     Reject rank-deficient/unstable candidates rather than inventing values.
     """
     n=len(columns)
@@ -52,7 +52,7 @@ def _identify_delay(rate,x,y):
     limit=min(int(rate*.025),n//3)
     if limit<4:return [],0
     coarse=[];attempts=0
-    for k in range(1,limit+1,4):
+    for k in range(1,limit+1):
         attempts+=1
         fit=_fit([xx,[_tap(x,i,k) for i in indices]],yy)
         if fit is not None:coarse.append((fit[0],k))
@@ -69,7 +69,16 @@ def _identify_delay(rate,x,y):
             lag=t/8;attempts+=1
             fit=_fit([x[:n],[_tap(x,i,lag) for i in range(n)]],y[:n])
             if fit is not None:rows.append((fit[0],lag,fit[1]))
-        if rows:best.append(min(rows,key=lambda r:(r[0],r[1])))
+        if rows:
+            first=min(rows,key=lambda r:(r[0],r[1]))
+            # Resolve fractional delay more accurately before transferring
+            # seconds to a higher-rate holdout. Grid remains target-agnostic.
+            center=round(first[1]*1000)
+            for t in range(max(1000,center-125),min(1000*limit,center+125)+1,5):
+                lag=t/1000;attempts+=1
+                fit=_fit([x[:n],[_tap(x,i,lag) for i in range(n)]],y[:n])
+                if fit is not None:rows.append((fit[0],lag,fit[1]))
+            best.append(min(rows,key=lambda r:(r[0],r[1])))
     return sorted(best,key=lambda r:(r[0],r[1])),attempts
 
 def _row(stages,family,render,benchmark,train,cap):
