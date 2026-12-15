@@ -5,6 +5,7 @@ from pathlib import Path
 import random
 import subprocess
 import tempfile
+import sys
 import unittest
 import zlib
 import struct
@@ -25,8 +26,12 @@ class Contracts(unittest.TestCase):
 @unittest.skipUnless(os.environ.get('FORGE_UNIFIED_TEST'),'Native unified graph qualification')
 class Native(unittest.TestCase):
     def test_native(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp);emit(root/'src')
+        if not os.environ.get('FORGE_UNIFIED_WORKER'):
+            with tempfile.TemporaryDirectory() as tmp:
+                subprocess.run([sys.executable,'-m','unittest','discover','-s','tests','-p','test_unified_dsp.py','-v'],env=dict(os.environ,FORGE_UNIFIED_WORKER=tmp),check=True,timeout=180)
+            return
+        if os.environ.get('FORGE_UNIFIED_WORKER'):
+            root=Path(os.environ['FORGE_UNIFIED_WORKER']);emit(root/'src')
             subprocess.run(['cmake','-S',str(root/'src'),'-B',str(root/'build')]+
                            (['-A','x64'] if os.name=='nt' else ['-DCMAKE_BUILD_TYPE=Release']),check=True)
             subprocess.run(['cmake','--build',str(root/'build'),'--config','Release'],check=True)
