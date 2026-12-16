@@ -12,6 +12,7 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import ttk,filedialog,messagebox
 from .studio_workbench import Session
+from .visual_layout_abi import contract_fingerprint
 from .factory_signal_plugin import SignalSession
 from .factory_plugin_catalog import CATALOG,DISPLAY,preset_bank,session as catalog_session
 from .factory_live_prompt import DEFAULT_ORIGINAL
@@ -47,7 +48,7 @@ def signal_hints(session):
 def validate_layout(doc,session):
     if not isinstance(doc,dict) or set(doc)!={'schema','fingerprint','width','height','components'} or doc['schema']!=1:
         raise ValueError('Unsupported visual layout')
-    if doc['fingerprint']!=session.manifest['host_state_fingerprint']:raise ValueError('Layout belongs to a different parameter contract')
+    if doc['fingerprint']!=contract_fingerprint(session.manifest):raise ValueError('Layout belongs to a different parameter contract')
     w,h=doc['width'],doc['height']
     if type(w)!=int or type(h)!=int or not 240<=w<=2048 or not 160<=h<=2048:raise ValueError('Invalid canvas size')
     items=doc['components']
@@ -71,7 +72,7 @@ def default_layout(session):
     w=max(420,cols*116+24);h=max(260,64+((count+cols-1)//cols)*108)
     items=[{'id':'control-'+str(i+1),'kind':'knob','param':id,'text':name[:48],'x':12+(i%cols)*116,
             'y':44+(i//cols)*108,'w':108,'h':100} for i,(id,name) in enumerate(named.items())]
-    return validate_layout({'schema':1,'fingerprint':session.manifest['host_state_fingerprint'],'width':w,'height':h,'components':items},session)
+    return validate_layout({'schema':1,'fingerprint':contract_fingerprint(session.manifest),'width':w,'height':h,'components':items},session)
 
 def add_component(doc,session,kind):
     """Allocate a non-overlapping position, growing canvas height if needed."""

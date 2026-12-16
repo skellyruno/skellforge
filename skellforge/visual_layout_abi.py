@@ -12,6 +12,14 @@ RECORD = struct.Struct('<BBHIHHHH192s')
 KINDS = {'knob': 1, 'fader': 2, 'label': 3}
 
 
+def contract_fingerprint(manifest):
+    """One read-only identity across legacy and unified manifests; no state migration."""
+    values=[manifest[k] for k in ('host_state_fingerprint','state_fingerprint') if k in manifest]
+    if not values or any(not isinstance(v,str) or re.fullmatch('[0-9a-fA-F]{64}',v) is None for v in values) or any(v!=values[0] for v in values):
+        raise ValueError('Missing, malformed or conflicting state fingerprint')
+    return values[0]
+
+
 def encode_layout(doc, manifest, product_uuid):
     """Encode only the existing validated Studio schema, independently rechecked.
 
@@ -23,7 +31,7 @@ def encode_layout(doc, manifest, product_uuid):
             raise ValueError(message)
     require(isinstance(doc, dict) and set(doc) == {'schema','fingerprint','width','height','components'}, 'Invalid layout fields')
     require(type(doc['schema']) is int and doc['schema'] == 1, 'Unknown layout schema')
-    fp = manifest['host_state_fingerprint']
+    fp = contract_fingerprint(manifest)
     require(isinstance(fp, str) and re.fullmatch('[0-9a-fA-F]{64}', fp) is not None and doc['fingerprint'] == fp, 'Layout contract mismatch')
     uid = uuid.UUID(product_uuid)
     require(uid.int != 0, 'Invalid product UUID')
