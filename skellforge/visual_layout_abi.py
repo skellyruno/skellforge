@@ -4,6 +4,7 @@ import re
 import struct
 import uuid
 import zlib
+from .visual_appearance import THEME_ABI, encode as encode_appearance
 
 ABI = 'SKFGUI01'
 RESOURCE = 'visual.skellui'
@@ -29,8 +30,10 @@ def encode_layout(doc, manifest, product_uuid):
     def require(ok, message):
         if not ok:
             raise ValueError(message)
-    require(isinstance(doc, dict) and set(doc) == {'schema','fingerprint','width','height','components'}, 'Invalid layout fields')
-    require(type(doc['schema']) is int and doc['schema'] == 1, 'Unknown layout schema')
+    require(isinstance(doc, dict) and type(doc.get('schema')) is int and doc['schema'] in (1,2), 'Unknown layout schema')
+    styled=doc['schema']==2
+    require(set(doc)==({'schema','fingerprint','width','height','components'}|({'appearance'} if styled else set())), 'Invalid layout fields')
+    theme=encode_appearance(doc['appearance']) if styled else b''
     fp = contract_fingerprint(manifest)
     require(isinstance(fp, str) and re.fullmatch('[0-9a-fA-F]{64}', fp) is not None and doc['fingerprint'] == fp, 'Layout contract mismatch')
     uid = uuid.UUID(product_uuid)
@@ -42,7 +45,7 @@ def encode_layout(doc, manifest, product_uuid):
     w, h, components = doc['width'], doc['height'], doc['components']
     require(type(w) is int and type(h) is int and 240 <= w <= 2048 and 160 <= h <= 2048, 'Invalid canvas')
     require(isinstance(components, list) and len(components) <= 64, 'Invalid component count')
-    out = bytearray(HEADER.pack(ABI.encode(), w, h, len(components), 0, bytes.fromhex(fp), uid.bytes))
+    out = bytearray(HEADER.pack((THEME_ABI if styled else ABI).encode(), w, h, len(components), 0, bytes.fromhex(fp), uid.bytes))
     seen = set()
     for c in components:
         require(isinstance(c, dict) and set(c) == {'id','kind','param','text','x','y','w','h'}, 'Invalid component fields')
@@ -56,6 +59,7 @@ def encode_layout(doc, manifest, product_uuid):
         require(all(type(v) is int for v in (x,y,cw,ch)) and min(x,y)>=0 and min(cw,ch)>=24 and x+cw<=w and y+ch<=h, 'Component outside canvas')
         text = label.encode('utf-16-le')
         out += RECORD.pack(KINDS[kind],0,len(text)//2,0 if param is None else param,x,y,cw,ch,text)
+    out += theme
     out += struct.pack('<I',zlib.crc32(out))
     return bytes(out)
 
@@ -67,7 +71,8 @@ PROTECTED_METER_UUID = uuid.UUID('2d70ec50-73df-494e-bc82-a67cabf06207')
 
 def layout_scope(kit):
     """Validate canonical capability declarations; no capability inferred from ABI alone."""
-    fields=('visual_layout_abi','visual_layout_graphs','visual_layout_signal_versions')
+    fields=('visual_layout_abi','visual_layout_graphs','visual_layout_signal_versions','visual_layout_theme_abi')
+    if 'visual_layout_theme_abi' in kit and (kit['visual_layout_theme_abi']!=THEME_ABI or kit.get('visual_layout_abi')!=ABI):raise ValueError('Unsupported native appearance capability')
     if not any(k in kit for k in fields):return ()
     graphs=kit.get('visual_layout_graphs')
     if kit.get('visual_layout_abi')!=ABI:raise ValueError('Unsupported visual layout ABI')
@@ -93,6 +98,8 @@ def export_resource(doc, manifest, product_uuid, pack, kit):
         if len(pack)<188 or pack[176:184] not in tuple(f'SKSIG00{v}'.encode() for v in SIGNAL_LAYOUT_VERSIONS):
             raise ValueError('Signal instruction version outside qualified custom layout scope; use regular VST3 export.')
     resource = encode_layout(doc,manifest,product_uuid)
+    if resource[:8]==THEME_ABI.encode() and kit.get('visual_layout_theme_abi')!=THEME_ABI:
+        raise ValueError('This kit has no qualified native appearance renderer. Save the styled project or explicitly reset appearance to legacy before export.')
     if len(pack)<96 or pack[:8] not in (b'SKFGPK01',b'SKFGSG01',b'SKFGUP01') or pack[16:32]!=resource[48:64] or pack[64:96]!=resource[16:48]:
         raise ValueError('Layout does not match exported native graph')
     return resource

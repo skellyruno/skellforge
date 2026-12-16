@@ -120,7 +120,7 @@ def export(session,dest,*,layout=None):
                 'native_commit':km['native_commit'],'adapter_sha256':km['files']['adapter.vst3'],
                 'official_validator':'passed','physical_fl_studio':'NOT_RUN','release_qualified':False,
                 'files':{k:digest(v) for k,v in content.items()}}
-        if visual is not None:report['visual_layout']={'abi':ABI,'sha256':digest(visual),'native_ui_capture':'NOT_RUN'}
+        if visual is not None:report['visual_layout']={'abi':visual[:8].decode('ascii'),'sha256':digest(visual),'native_ui_capture':'NOT_RUN'}
         content.update({'generated-contract.json':json.dumps(m,indent=2).encode(),'project.json':json.dumps(spec,indent=2).encode(),
                         'studio.forgepreset':session.preset(),'qualification.json':json.dumps(report,indent=2).encode(),
                         'LICENSE-Steinberg.txt':(kit/'LICENSE-Steinberg.txt').read_bytes()})

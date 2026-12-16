@@ -11,7 +11,7 @@ def export_candidate(session,layout,destination):
     resource=encode_layout(doc,m,session.spec['product_uuid'])
     if len(pack)<96 or pack[:8] not in (b'SKFGPK01',b'SKFGSG01',b'SKFGUP01') or pack[16:32]!=resource[48:64] or pack[64:96]!=resource[16:48]:raise ValueError('Layout does not match exported native graph')
     data={'instant.skellgraph':pack,RESOURCE:resource,'visual-layout.json':json.dumps(doc,indent=2,allow_nan=False).encode(),'generated-contract.json':json.dumps(m,indent=2,allow_nan=False).encode(),'studio.forgepreset':session.preset()}
-    report={'schema':1,'layout_abi':ABI,'status':'layout resource candidate, not a VST3','native_capture':'NOT_RUN','validator':'NOT_RUN','files':{k:hashlib.sha256(v).hexdigest() for k,v in data.items()}}
+    report={'schema':1,'layout_abi':resource[:8].decode('ascii'),'status':'layout resource candidate, not a VST3','native_capture':'NOT_RUN','validator':'NOT_RUN','files':{k:hashlib.sha256(v).hexdigest() for k,v in data.items()}}
     dest=Path(destination)
     with zipfile.ZipFile(dest,'x',zipfile.ZIP_DEFLATED) as z:
         for k,v in data.items():z.writestr(k,v)

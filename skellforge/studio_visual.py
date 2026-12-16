@@ -13,6 +13,7 @@ import tkinter as tk
 from tkinter import ttk,filedialog,messagebox,simpledialog
 from .studio_workbench import Session
 from .visual_layout_abi import contract_fingerprint
+from . import visual_appearance as appearance
 from .factory_signal_plugin import SignalSession
 from .factory_unified_product import Product
 from .studio_unified import UnifiedGraph,open_source
@@ -48,8 +49,10 @@ def signal_hints(session):
     return {i:(CATALOG[key]['labels'][i],lo,hi,unit) for i,(unit,lo,hi) in enumerate(DISPLAY[key])} if key else {}
 
 def validate_layout(doc,session):
-    if not isinstance(doc,dict) or set(doc)!={'schema','fingerprint','width','height','components'} or doc['schema']!=1:
-        raise ValueError('Unsupported visual layout')
+    if not isinstance(doc,dict) or type(doc.get('schema')) is not int or doc['schema'] not in (1,2):raise ValueError('Unsupported visual layout')
+    styled=doc['schema']==2
+    if set(doc)!=({'schema','fingerprint','width','height','components'}|({'appearance'} if styled else set())):raise ValueError('Invalid visual layout fields')
+    if styled:appearance.validate(doc['appearance'])
     if doc['fingerprint']!=contract_fingerprint(session.manifest):raise ValueError('Layout belongs to a different parameter contract')
     w,h=doc['width'],doc['height']
     if type(w)!=int or type(h)!=int or not 240<=w<=2048 or not 160<=h<=2048:raise ValueError('Invalid canvas size')
@@ -60,7 +63,7 @@ def validate_layout(doc,session):
         if not isinstance(c,dict) or set(c)!={'id','kind','param','text','x','y','w','h'}:raise ValueError('Invalid component fields')
         if not isinstance(c['id'],str) or not re.fullmatch(r'control-[1-9][0-9]{0,5}',c['id']) or c['id'] in seen:raise ValueError('Invalid component ID')
         seen.add(c['id'])
-        if c['kind'] not in KINDS or not isinstance(c['text'],str) or len(c['text'])>48 or any(ord(v)<32 for v in c['text']):raise ValueError('Invalid component appearance')
+        if c['kind'] not in KINDS or not isinstance(c['text'],str) or len(c['text'])>48 or any(ord(v)<32 or 0xd800<=ord(v)<=0xdfff for v in c['text']):raise ValueError('Invalid component appearance')
         if c['kind']=='label':
             if c['param'] is not None:raise ValueError('Text has no DSP binding')
         elif type(c['param'])!=int or c['param'] not in session.values:raise ValueError('Unknown DSP parameter binding')
@@ -169,9 +172,9 @@ class Graph:
 class VisualWorkspace:
     def __init__(self,app,parent):
         self.app=app;self.doc=None;self.selected=None;self.drag=None;self.undo_stack=[];self.redo_stack=[]
-        self.session=None
+        self.session=None;self.preview_mode=False
         top=tk.Frame(parent,bg=BG);top.pack(fill='x',pady=6)
-        for name,fn in [('SAVE VISUAL PROJECT',self.save),('LAYOUT KIT',self.export_candidate),('DESIGNED VST3',lambda:app.export_instant_vst3(designed=True)),('UNDO',self.undo),('REDO',self.redo)]:
+        for name,fn in [('SAVE VISUAL PROJECT',self.save),('LAYOUT KIT',self.export_candidate),('DESIGNED VST3',lambda:app.export_instant_vst3(designed=True)),('UNDO',self.undo),('REDO',self.redo),('APPEARANCE',self.edit_appearance),('PREVIEW',self.toggle_preview)]:
             app.button(top,name,fn,color=RAISED,fg=GREEN).pack(side='left',padx=4)
         app.label(parent,'DESIGNED VST3: kit-qualified graphs. LAYOUT KIT: graph + layout, no binary.',color=MUTED,size=9).pack(anchor='w',padx=5,pady=(0,4))
         shell=tk.Frame(parent,bg=BG);shell.pack(fill='both',expand=True)
@@ -196,13 +199,16 @@ class VisualWorkspace:
         self.binding=ttk.Combobox(right,width=20,state='readonly',style='Forge.TCombobox');self.binding.pack(fill='x',padx=8)
         app.label(right,'NORMALIZED VALUE 0–1',color=MUTED,size=9).pack(anchor='w',padx=8,pady=(3,1))
         self.value=app.input(right,width=15);self.value.pack(fill='x',padx=8)
+        row=tk.Frame(right,bg=PANEL);row.pack(fill='x',padx=8,pady=1)
+        for title,fn in [('TYPE',self.change_kind),('BACK',lambda:self.layer(-1)),('FRONT',lambda:self.layer(1))]:
+            b=app.button(row,title,fn,color=RAISED,fg=WHITE);b.configure(pady=2,padx=3);b.pack(side='left',expand=True,fill='x',padx=1)
         self.binding.bind('<<ComboboxSelected>>',self.binding_changed)
         btn=app.button(right,'APPLY',self.apply);btn.configure(pady=3);btn.pack(fill='x',padx=8,pady=3)
         app.label(right,'CANVAS WIDTH / HEIGHT',color=MUTED,size=9).pack(anchor='w',padx=8)
         row=tk.Frame(right,bg=PANEL);row.pack(fill='x',padx=8,pady=2)
-        self.width=app.input(row,width=6);self.width.pack(side='left',padx=(0,4))
-        self.height=app.input(row,width=6);self.height.pack(side='left')
-        btn=app.button(right,'RESIZE',self.resize,color=RAISED,fg=WHITE);btn.configure(pady=3);btn.pack(fill='x',padx=8,pady=2)
+        self.width=app.input(row,width=4);self.width.pack(side='left',padx=(0,3))
+        self.height=app.input(row,width=4);self.height.pack(side='left',padx=(0,3))
+        btn=app.button(row,'RESIZE',self.resize,color=RAISED,fg=WHITE);btn.configure(pady=2,padx=3);btn.pack(side='left')
         self.canvas=tk.Canvas(shell,bg='#101313',highlightthickness=1,highlightbackground=LINE)
         self.canvas.pack(side='left',fill='both',expand=True)
         self.canvas.bind('<Configure>',lambda e:self.draw())
@@ -218,7 +224,7 @@ class VisualWorkspace:
         if session is not self.session or layout is not None:
             self.session=session;self.doc=validate_layout(layout,session) if layout is not None else default_layout(session) if session else None
             self.selected=self.doc['components'][0]['id'] if self.doc and self.doc['components'] else None
-            self.drag=None;self.undo_stack=[];self.redo_stack=[]
+            self.drag=None;self.preview_mode=False;self.undo_stack=[];self.redo_stack=[]
             self.refresh()
         else:self.draw()
     def guard(self):return self.doc is not None and not self.app.busy
@@ -268,35 +274,81 @@ class VisualWorkspace:
         if not self.doc:
             cv.create_text(cv.winfo_width()/2,cv.winfo_height()/2,text='CREATE OR OPEN A PROJECT',fill=MUTED);return
         ox,oy,s=self.geometry();w,h=self.doc['width'],self.doc['height']
-        cv.create_rectangle(ox,oy,ox+w*s,oy+h*s,fill='#121817',outline=LINE,width=2)
-        cv.create_text(ox+10*s,oy+18*s,text='SKELLFORGE  /  DESIGN',fill=GREEN,anchor='w',font=('Segoe UI',max(8,int(12*s)),'bold'))
+        theme=self.doc.get('appearance')
+        bg,accent,ink,surface=(theme[k] for k in appearance.COLORS) if theme else ('#121817',GREEN,WHITE,RAISED)
+        font={'Sans':'Segoe UI','Engraved':'Georgia','Mono':'Consolas'}[theme['font']] if theme else 'Segoe UI'
+        cv.create_rectangle(ox,oy,ox+w*s,oy+h*s,fill=bg,outline=accent if theme else LINE,width=2)
+        if theme:
+            inset=max(2,round(5*s));cv.create_rectangle(ox+inset,oy+inset,ox+w*s-inset,oy+h*s-inset,outline=surface)
+            if theme['finish']=='Metal':
+                for i in range(1,5):cv.create_line(ox+inset,oy+i*inset,ox+w*s-inset,oy+i*inset,fill=surface)
+            elif theme['finish']=='Glass':cv.create_line(ox+inset,oy+2*inset,ox+w*s-inset,oy+2*inset,fill=accent)
+            for px in (ox+9*s,ox+(w-9)*s):
+                for py in (oy+9*s,oy+(h-9)*s):cv.create_oval(px-2*s,py-2*s,px+2*s,py+2*s,fill=surface,outline=accent)
+        elif not any(c['kind']=='label' for c in self.doc['components']):
+            cv.create_text(ox+10*s,oy+18*s,text='SKELLFORGE  /  DESIGN',fill=GREEN,anchor='w',font=('Segoe UI',max(8,int(12*s)),'bold'))
+        used=set(active_ids(self.session))
         for c in self.doc['components']:
             x,y=ox+c['x']*s,oy+c['y']*s;a,b=c['w']*s,c['h']*s
             v=self.session.values.get(c['param'],0.)
-            reserved=c['param'] is not None and c['param'] not in active_ids(self.session)
+            reserved=c['param'] is not None and c['param'] not in used
             if c['kind']=='knob':
                 d=min(a,b)*.55;cx=x+a/2;cy=y+b*.43
-                cv.create_oval(cx-d/2,cy-d/2,cx+d/2,cy+d/2,fill=RAISED,outline='#54704f',width=2)
-                theta=math.radians(225-270*v);cv.create_line(cx,cy,cx+math.cos(theta)*d*.42,cy-math.sin(theta)*d*.42,fill=GREEN,width=2)
+                if theme:
+                    r=d/2+max(2,3*s);cv.create_arc(cx-r,cy-r,cx+r,cy+r,start=225,extent=-270*v,style='arc',outline=accent,width=max(1,int(3*s)))
+                cv.create_oval(cx-d/2,cy-d/2,cx+d/2,cy+d/2,fill=surface,outline=accent,width=2)
+                if theme:
+                    # Deterministic concentric metal shading, independent of bitmap assets.
+                    rgb=[int(surface[k:k+2],16) for k in (1,3,5)]
+                    for j in range(1,8):
+                        r=d*.5*(1-j*.075);light=(4-j)*9;shade='#'+''.join(f'{max(0,min(255,q+light)):02x}' for q in rgb)
+                        cv.create_oval(cx-r,cy-r,cx+r,cy+r,fill=shade,outline='')
+                theta=math.radians(225-270*v);cv.create_line(cx,cy,cx+math.cos(theta)*d*.42,cy-math.sin(theta)*d*.42,fill=accent,width=2)
             elif c['kind']=='fader':
-                cx=x+a/2;y0=y+b*.18;y1=y+b*.7;cv.create_line(cx,y0,cx,y1,fill=MUTED,width=2)
-                p=y1-v*(y1-y0);cv.create_rectangle(cx-a*.18,p-3,cx+a*.18,p+3,fill=GREEN,outline='')
-            cv.create_text(x+a/2,y+(b*.5 if c['kind']=='label' else b*.86),text=c['text']+(' (reserved)' if reserved else ''),width=max(1,a-4),fill=MUTED if reserved else WHITE,font=('Segoe UI',max(7,min(12,int(10*s)))))
-            if c['id']==self.selected:cv.create_rectangle(x,y,x+a,y+b,outline=GREEN,width=2,dash=(4,3))
+                cx=x+a/2;y0=y+b*.18;y1=y+b*.7;cv.create_line(cx,y0,cx,y1,fill=surface if theme else MUTED,width=3)
+                p=y1-v*(y1-y0);cv.create_rectangle(cx-a*.18,p-3,cx+a*.18,p+3,fill=accent,outline='')
+            size=max(7,min(18 if c['kind']=='label' else 12,int(b/(2 if c['kind']=='label' else 7))))
+            cv.create_text(x+a/2,y+(b*.5 if c['kind']=='label' else b*(.80 if theme and b>=60 else .86)),text=c['text']+(' (reserved)' if reserved else ''),width=max(1,a-4),fill=ink if theme or not reserved else MUTED,font=(font,-size,'bold' if c['kind']=='label' else 'normal'))
+            if theme and c['kind']!='label' and b>=60:
+                cv.create_text(x+a/2,y+b*.98,text=f'{v*100:.0f}%',anchor='s',fill=ink,font=(font,-max(7,min(10,int(b/12)))))
+            if c['id']==self.selected and not self.preview_mode:cv.create_rectangle(x,y,x+a,y+b,outline=accent,width=2,dash=(4,3))
+    def edit_appearance(self):
+        if not self.guard():return
+        from .studio_appearance import AppearanceDialog
+        AppearanceDialog(self)
+    def toggle_preview(self):
+        if not self.guard():return
+        self.preview_mode=not self.preview_mode;self.drag=None;self.draw()
+        self.app.notify('Preview: drag bound controls to change normalized DSP values (offline audition). ' if self.preview_mode else 'Design: drag components to change geometry.')
+    def change_kind(self):
+        if not self.guard() or not self.item() or self.item()['kind']=='label':return
+        d=copy.deepcopy(self.doc);c=next(c for c in d['components'] if c['id']==self.selected);c['kind']='fader' if c['kind']=='knob' else 'knob';self.commit(d)
+    def layer(self,direction):
+        if not self.guard() or not self.item():return
+        d=copy.deepcopy(self.doc);items=d['components'];i=next(i for i,c in enumerate(items) if c['id']==self.selected);j=i+direction
+        if 0<=j<len(items):items[i],items[j]=items[j],items[i];self.commit(d)
     def down(self,e):
         if not self.guard():return
         ox,oy,s=self.geometry()
         for c in reversed(self.doc['components']):
             if ox+c['x']*s<=e.x<=ox+(c['x']+c['w'])*s and oy+c['y']*s<=e.y<=oy+(c['y']+c['h'])*s:
-                self.selected=c['id'];self.drag=(e.x,e.y,c['x'],c['y'],copy.deepcopy(self.doc));self.refresh();return
+                self.selected=c['id']
+                if self.preview_mode:
+                    if c['param'] in active_ids(self.session):self.drag=('value',e.y,c['param'],self.session.values[c['param']])
+                else:self.drag=(e.x,e.y,c['x'],c['y'],copy.deepcopy(self.doc))
+                self.refresh();return
     def move(self,e):
         if not self.guard() or not self.drag:return
+        if self.drag[0]=='value':
+            _,y,param,v=self.drag;self.session.set(param,max(0.,min(1.,v+(y-e.y)/160.)));self.app.latest_audio=None;self.inspect();self.draw();return
         ex,ey,x,y,_=self.drag;_,_,s=self.geometry();c=self.item()
         if not c:return
         c['x']=max(0,min(self.doc['width']-c['w'],round(x+(e.x-ex)/s)))
         c['y']=max(0,min(self.doc['height']-c['h'],round(y+(e.y-ey)/s)))
         self.draw()
     def up(self,e=None):
+        if self.drag and self.drag[0]=='value':
+            self.drag=None;self.app.draw_modules();self.refresh();return
         if self.drag:
             old=self.drag[4];self.drag=None
             if old!=self.doc:self.undo_stack=(self.undo_stack+[old])[-32:];self.redo_stack=[]
