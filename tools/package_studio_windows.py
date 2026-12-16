@@ -20,7 +20,7 @@ elif '--smoke' in sys.argv or '--instant-smoke' in sys.argv:
     from skellforge.studio_app import StudioApp
     from skellforge.studio_workbench import Session,audition
     from unittest.mock import patch
-    import tempfile,json
+    import tempfile,json,zipfile
     app=StudioApp()
     try:
         app.root.update();app.create();app.root.update()
@@ -51,14 +51,17 @@ elif '--smoke' in sys.argv or '--instant-smoke' in sys.argv:
                 from skellforge.studio_instant_vst3 import verify_kit
                 km=verify_kit(root/'native-kit')
                 if km.get('visual_layout_abi')=='SKFGUI01':
-                    from skellforge.studio_visual import default_layout
-                    design=default_layout(app.session)
-                    design['components'][0]['kind']='fader'
-                    design['components'][0]['text']='Qualification fader'
-                    designed=export(app.session,p/'designed-vst3.zip',layout=design)
+                    # Export the exact edited and recalled layout, not an unrelated default.
+                    designed=export(app.session,p/'designed-vst3.zip',layout=layout)
                     assert designed['official_validator']=='passed' and designed['visual_layout']['abi']=='SKFGUI01'
                     with zipfile.ZipFile(p/'designed-vst3.zip') as z:
-                        assert len([n for n in z.namelist() if n.endswith('/visual.skellui')])==1
+                        from skellforge.visual_layout_abi import encode_layout
+                        from skellforge.studio_instant_vst3 import graph_contract
+                        m,_,pack=graph_contract(app.session)
+                        names=[n for n in z.namelist() if n.endswith('/visual.skellui')]
+                        assert len(names)==1 and z.read(names[0])==encode_layout(layout,m,app.session.spec['product_uuid'])
+                        assert z.read(names[0].replace('visual.skellui','instant.skellgraph'))==pack
+                        assert z.read('studio.forgepreset')==app.session.preset()
                     print('PASS: packaged Studio designed VST3 export and real official validator',flush=True)
                 assert result['compiler_required'] is False and result['official_validator']=='passed'
             from skellforge.factory_signal_plugin import SignalSession
