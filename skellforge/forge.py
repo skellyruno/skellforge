@@ -724,6 +724,11 @@ def parser() -> argparse.ArgumentParser:
     audit.add_argument("project", type=Path)
     audit.add_argument("--json", action="store_true", help="Print machine-readable report")
     sub.add_parser("studio", help="Open the modern prompt Studio desktop workbench")
+    skl = sub.add_parser("skl-gain-export", help="Export and qualify SKL, VST3 and CLAP gain from a trusted pinned SKL checkout (Linux DEV)")
+    skl.add_argument("manifest", type=Path)
+    skl.add_argument("destination", type=Path)
+    skl.add_argument("--skl-root", required=True, type=Path)
+    skl.add_argument("--skl-rev", required=True)
     signal = sub.add_parser("signal-view", help="Export a read-only Signal 2 graph SVG")
     signal.add_argument("manifest", type=Path)
     signal.add_argument("output", type=Path)
@@ -801,6 +806,10 @@ def main(argv: list[str] | None = None) -> int:
                 for warning in report["warnings"]:
                     print(f"  CAUTION: {warning}")
                 print("  Automatic migration: disabled (protect IDs and DSP)")
+        elif args.action == "skl-gain-export":
+            from .skl_export_client import export_gain
+            receipt = export_gain(args.skl_root, args.skl_rev, args.manifest, args.destination)
+            print(f"Qualified experimental three-format gain export: {receipt['id']}")
         elif args.action == "signal-view":
             from .signal_view import export
             export(args.manifest, args.output)
