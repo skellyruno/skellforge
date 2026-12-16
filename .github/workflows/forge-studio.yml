@@ -9,6 +9,7 @@ on:
       - 'tests/test_studio_visual.py'
       - 'tests/test_studio_workbench.py'
       - 'tests/studio_gui_capture.py'
+      - 'tests/studio_home_gui.py'
       - '.github/workflows/forge-studio.yml'
 concurrency:
   group: forge-studio-${{ github.event.pull_request.number }}
@@ -54,6 +55,7 @@ jobs:
             !skellforge/**/__pycache__/**
             tests/test_studio_workbench.py
             tests/studio_gui_capture.py
+            tests/studio_home_gui.py
             dev/r14/tests/
           if-no-files-found: error
       - name: Actual desktop interaction and screenshot
@@ -63,6 +65,7 @@ jobs:
         run: |
           for py in /usr/bin/python3 python3; do
             if "$py" -c "import tkinter; from PIL import ImageGrab"; then
+              FORGE_HOME_CAPTURE=studio-home.png xvfb-run -a -s "-screen 0 1280x900x24" "$py" -m unittest discover -s tests -p studio_home_gui.py -v || exit $?
               exec xvfb-run -a -s "-screen 0 1280x900x24" "$py" -m unittest discover -s tests -p studio_gui_capture.py -v
             fi
           done

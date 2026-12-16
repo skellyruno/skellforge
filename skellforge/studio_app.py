@@ -50,7 +50,7 @@ class StudioApp:
         style.theme_use("clam")
         style.configure("Dark.TNotebook", background=BG, borderwidth=0, bordercolor=LINE, lightcolor=LINE, darkcolor=LINE)
         style.configure("Dark.TNotebook.Tab", background=RAISED, foreground=MUTED,
-                        padding=(16, 10), bordercolor=LINE, lightcolor=LINE, darkcolor=LINE, font=("Segoe UI", 10, "bold"))
+                        padding=(10, 9), bordercolor=LINE, lightcolor=LINE, darkcolor=LINE, font=("Segoe UI", 10, "bold"))
         style.map("Dark.TNotebook.Tab", background=[("selected", PANEL)],
                   foreground=[("selected", GREEN)])
         style.configure("Forge.TCombobox", fieldbackground=RAISED, background=RAISED,
@@ -99,7 +99,7 @@ class StudioApp:
         self.status.pack(side="bottom",fill="x",padx=22,pady=(5,12))
         self.tabs=ttk.Notebook(self.root,style="Dark.TNotebook");self.tabs.pack(fill="both",expand=True,padx=20,pady=4)
         self.design=tk.Frame(self.tabs,bg=BG);self.build_tab=tk.Frame(self.tabs,bg=BG);self.audio=tk.Frame(self.tabs,bg=BG)
-        for tab,title in ((self.design,"01  DESIGN"),(self.build_tab,"02  BUILD / OPTIMIZE"),(self.audio,"03  AUDITION / EXPORT")):
+        for tab,title in ((self.design,"DESIGN"),(self.build_tab,"BUILD"),(self.audio,"AUDITION / EXPORT")):
             self.tabs.add(tab,text=title)
         design_bar=tk.Frame(self.design,bg=BG);design_bar.pack(fill="x",padx=8,pady=4)
         self.summary=self.label(design_bar,"Create a project from your prompt.",color=MUTED,size=11)
@@ -135,13 +135,26 @@ class StudioApp:
         self.audio_result.pack(fill="both",expand=True,padx=16,pady=(0,12))
         from .studio_visual import VisualWorkspace,GraphWorkspace
         self.visual_tab=tk.Frame(self.tabs,bg=BG);self.graph_tab=tk.Frame(self.tabs,bg=BG)
-        self.tabs.add(self.visual_tab,text="04  UI DESIGN");self.tabs.add(self.graph_tab,text="05  DSP GRAPH")
+        self.tabs.add(self.visual_tab,text="UI DESIGN");self.tabs.add(self.graph_tab,text="DSP GRAPH")
         self.visual=VisualWorkspace(self,self.visual_tab);self.graph=GraphWorkspace(self,self.graph_tab)
         from .studio_zip_import import ImportWorkspace
         self.import_tab=tk.Frame(self.tabs,bg=BG)
-        self.tabs.add(self.import_tab,text="06  ZIP IMPORT / EXP")
+        self.tabs.add(self.import_tab,text="IMPORT / LAB")
         self.import_workspace=ImportWorkspace(self,self.import_tab)
-        self.tabs.bind("<<NotebookTabChanged>>",lambda e:self.visual.sync(self.session))
+        from .studio_home import HomeWorkspace
+        self.home_tab=tk.Frame(self.tabs,bg=BG)
+        self.tabs.insert(0,self.home_tab,text="HOME")
+        self.home=HomeWorkspace(self,self.home_tab)
+        def tab_changed(event=None):
+            home=self.tabs.select()==str(self.home_tab)
+            if home:
+                bar.pack_forget();tools.pack_forget();self.home.sync()
+            else:
+                if not bar.winfo_manager():bar.pack(fill="x",padx=20,pady=(0,8),before=self.tabs)
+                if not tools.winfo_manager():tools.pack(fill="x",padx=20,pady=(0,6),before=self.tabs)
+                self.visual.sync(self.session)
+        self.tabs.bind("<<NotebookTabChanged>>",tab_changed)
+        self.tabs.select(self.home_tab);tab_changed()
 
 
 
