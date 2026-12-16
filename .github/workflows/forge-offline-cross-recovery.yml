@@ -1,0 +1,65 @@
+name: Forge one-time offline cross-toolchain recovery
+on:
+  push:
+    branches: [feature/offline-cross-toolchain-recovery]
+    paths: ['.github/workflows/forge-offline-cross-recovery.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  provision:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Recover pinned official VST3 SDK
+        uses: actions/checkout@v5
+        with:
+          repository: steinbergmedia/vst3sdk
+          ref: 3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96
+          submodules: recursive
+          path: vst3sdk
+          persist-credentials: false
+      - name: Download exact open-source LLVM MinGW toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p kit
+          curl --fail --location --retry 3 --max-time 240 'https://github.com/mstorsjo/llvm-mingw/releases/download/20260616/llvm-mingw-20260616-ucrt-ubuntu-22.04-x86_64.tar.xz' -o kit/llvm-mingw.tar.xz
+          echo '534b92e067b22a6b4441f48ae9240a3341b17825d04d577eab0cf85c44b4deda  kit/llvm-mingw.tar.xz' | sha256sum -c -
+          test "$(git -C vst3sdk rev-parse HEAD)" = 3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96
+          git -C vst3sdk submodule status --recursive | tee kit/sdk-submodules.txt
+          ! grep -Eq '^[-+U]' kit/sdk-submodules.txt
+          test -z "$(git -C vst3sdk status --porcelain --untracked-files=all --ignore-submodules=none)"
+          tar -czf kit/vst3sdk.tar.gz vst3sdk
+          (cd kit && sha256sum llvm-mingw.tar.xz vst3sdk.tar.gz sdk-submodules.txt > SHA256SUMS)
+      - name: Prove toolchain can link the Windows runtime and GDI+
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir probe
+          tar -xf kit/llvm-mingw.tar.xz -C probe --strip-components=1
+          cat > probe.cpp <<'CPP'
+          #include <windows.h>
+          #include <gdiplus.h>
+          #include <vector>
+          extern "C" __declspec(dllexport) int probe() {
+            Gdiplus::GdiplusStartupInput in;
+            ULONG_PTR token{};
+            if (Gdiplus::GdiplusStartup(&token,&in,nullptr)!=Gdiplus::Ok) return 1;
+            std::vector<int> v{1,2,3};
+            Gdiplus::GdiplusShutdown(token);
+            return v[0];
+          }
+          CPP
+          probe/bin/x86_64-w64-mingw32-clang++ -std=c++17 -O2 -shared -static -o probe.dll probe.cpp -lgdiplus -lole32 -lgdi32 -luser32
+          file probe.dll | tee kit/compiler-probe.txt
+          grep -E 'PE32\+.*x86-64' kit/compiler-probe.txt
+          probe/bin/x86_64-w64-mingw32-clang++ --version >> kit/compiler-probe.txt
+      - name: Upload reusable dependency kit, not plugin build
+        uses: actions/upload-artifact@v4
+        with:
+          name: SkellForge-Offline-Cross-Toolchain-20260616
+          path: kit/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
