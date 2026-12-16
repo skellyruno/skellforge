@@ -3,7 +3,7 @@
 The interaction pattern (component list, scaled canvas, bounded drag,
 properties inspector, serial stage editing) is recovered from the
 feature/local-studio-mvp Studio. Layout metadata is a separate, validated
-design document: the current native adapter does NOT consume it yet.
+design document: native designed export is gated by qualified kit and graph family.
 Parameter edits bind to actual current session IDs and exportable state.
 """
 from __future__ import annotations
@@ -169,39 +169,47 @@ class VisualWorkspace:
         self.app=app;self.doc=None;self.selected=None;self.drag=None;self.undo_stack=[];self.redo_stack=[]
         self.session=None
         top=tk.Frame(parent,bg=BG);top.pack(fill='x',pady=6)
-        for name,fn in [('SAVE VISUAL PROJECT',self.save),('UNDO',self.undo),('REDO',self.redo)]:
+        for name,fn in [('SAVE VISUAL PROJECT',self.save),('LAYOUT KIT',self.export_candidate),('DESIGNED VST3',lambda:app.export_instant_vst3(designed=True)),('UNDO',self.undo),('REDO',self.redo)]:
             app.button(top,name,fn,color=RAISED,fg=GREEN).pack(side='left',padx=4)
-        app.label(top,'LAYOUT DESIGN ONLY — native export uses its verified editor',color=MUTED,size=9).pack(side='right',padx=5)
+        app.label(parent,'DESIGNED VST3: qualified generic graphs only. LAYOUT KIT: graph + layout, no binary.',color=MUTED,size=9).pack(anchor='w',padx=5,pady=(0,4))
         shell=tk.Frame(parent,bg=BG);shell.pack(fill='both',expand=True)
         left=tk.Frame(shell,bg=PANEL);left.pack(side='left',fill='y',padx=(0,6))
-        app.label(left,'COMPONENTS',color=GREEN,bold=True).pack(anchor='w',padx=8,pady=8)
-        self.list=tk.Listbox(left,bg=PANEL,fg=WHITE,selectbackground='#34512c',selectforeground=WHITE,relief='flat',exportselection=False,width=18,height=10,highlightthickness=0)
+        app.label(left,'COMPONENTS',color=GREEN,bold=True).pack(anchor='w',padx=8,pady=2)
+        self.list=tk.Listbox(left,bg=PANEL,fg=WHITE,selectbackground='#34512c',selectforeground=WHITE,relief='flat',exportselection=False,width=18,height=4,highlightthickness=0)
         self.list.pack(fill='both',expand=True,padx=5)
         self.list.bind('<<ListboxSelect>>',self.list_select)
-        for kind in KINDS:app.button(left,'+ '+kind.upper(),lambda k=kind:self.add(k),color=RAISED,fg=WHITE).pack(fill='x',padx=5,pady=3)
-        app.button(left,'REMOVE',self.remove,color=RAISED,fg=WHITE).pack(fill='x',padx=5,pady=(3,8))
+        for kind in KINDS:
+            btn=app.button(left,'+ '+kind.upper(),lambda k=kind:self.add(k),color=RAISED,fg=WHITE);btn.configure(pady=3);btn.pack(fill='x',padx=5,pady=2)
+        btn=app.button(left,'REMOVE',self.remove,color=RAISED,fg=WHITE);btn.configure(pady=3);btn.pack(fill='x',padx=5,pady=(2,4))
         right=tk.Frame(shell,bg=PANEL);right.pack(side='right',fill='y',padx=(6,0))
-        app.label(right,'INSPECTOR',color=GREEN,bold=True).pack(anchor='w',padx=9,pady=8)
+        app.label(right,'INSPECTOR',color=GREEN,bold=True).pack(anchor='w',padx=9,pady=4)
         self.fields={}
         for key in ('x','y','w','h','text'):
-            row=tk.Frame(right,bg=PANEL);row.pack(fill='x',padx=8,pady=3)
+            row=tk.Frame(right,bg=PANEL);row.pack(fill='x',padx=8,pady=1)
             app.label(row,key.upper(),color=MUTED,width=5,anchor='w').pack(side='left')
             e=app.input(row,width=13);e.pack(side='left',fill='x',expand=True);self.fields[key]=e
-        app.label(right,'DSP BINDING',color=MUTED,size=9).pack(anchor='w',padx=8,pady=(8,2))
+        app.label(right,'DSP BINDING',color=MUTED,size=9).pack(anchor='w',padx=8,pady=(3,1))
         self.binding=ttk.Combobox(right,width=20,state='readonly',style='Forge.TCombobox');self.binding.pack(fill='x',padx=8)
-        app.label(right,'NORMALIZED VALUE 0–1',color=MUTED,size=9).pack(anchor='w',padx=8,pady=(8,2))
+        app.label(right,'NORMALIZED VALUE 0–1',color=MUTED,size=9).pack(anchor='w',padx=8,pady=(3,1))
         self.value=app.input(right,width=15);self.value.pack(fill='x',padx=8)
         self.binding.bind('<<ComboboxSelected>>',self.binding_changed)
-        app.button(right,'APPLY',self.apply).pack(fill='x',padx=8,pady=8)
+        btn=app.button(right,'APPLY',self.apply);btn.configure(pady=3);btn.pack(fill='x',padx=8,pady=3)
         app.label(right,'CANVAS WIDTH / HEIGHT',color=MUTED,size=9).pack(anchor='w',padx=8)
-        row=tk.Frame(right,bg=PANEL);row.pack(fill='x',padx=8,pady=4)
+        row=tk.Frame(right,bg=PANEL);row.pack(fill='x',padx=8,pady=2)
         self.width=app.input(row,width=6);self.width.pack(side='left',padx=(0,4))
         self.height=app.input(row,width=6);self.height.pack(side='left')
-        app.button(right,'RESIZE',self.resize,color=RAISED,fg=WHITE).pack(fill='x',padx=8,pady=3)
+        btn=app.button(right,'RESIZE',self.resize,color=RAISED,fg=WHITE);btn.configure(pady=3);btn.pack(fill='x',padx=8,pady=2)
         self.canvas=tk.Canvas(shell,bg='#101313',highlightthickness=1,highlightbackground=LINE)
         self.canvas.pack(side='left',fill='both',expand=True)
         self.canvas.bind('<Configure>',lambda e:self.draw())
         self.canvas.bind('<Button-1>',self.down);self.canvas.bind('<B1-Motion>',self.move);self.canvas.bind('<ButtonRelease-1>',self.up)
+    def export_candidate(self):
+        if not self.guard():return
+        from .visual_candidate import export_candidate
+        dest=filedialog.asksaveasfilename(defaultextension='.zip',filetypes=[('Designed layout candidate','*.zip')])
+        if dest:
+            try:export_candidate(self.session,self.doc,dest);self.app.notify('Layout resource + graph exported. No VST3 or native qualification.')
+            except (ValueError,OSError,RuntimeError) as exc:self.app.notify(str(exc),True)
     def sync(self,session,layout=None):
         if session is not self.session or layout is not None:
             self.session=session;self.doc=validate_layout(layout,session) if layout is not None else default_layout(session) if session else None
@@ -318,7 +326,7 @@ class VisualWorkspace:
             self.commit(doc)
             if value is not None:
                 self.session.set(c['param'],value);self.app.latest_audio=None;self.app.draw_modules();self.inspect();self.draw()
-            self.app.notify('Layout updated; bound values affect native DSP. Layout export is design-only.')
+            self.app.notify('Layout updated; bound values affect native DSP. Designed export requires a qualified kit.')
         except (ValueError,IndexError) as exc:self.app.notify(str(exc),True)
     def save(self):
         if not self.guard():return

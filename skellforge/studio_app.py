@@ -326,22 +326,36 @@ class StudioApp:
         if dest:
             try:self.session.export_instant(dest);self.notify('Exported compiler-free graph data; not a VST3 bundle.')
             except (ValueError,OSError) as exc:self.notify(str(exc),True)
-    def export_instant_vst3(self):
+    def export_instant_vst3(self,designed=False):
         if self.busy or not self.session:return
-        from .studio_instant_vst3 import kit_root,graph_contract,export
-        if sys.platform!="win32":self.notify("Instant VST3 export requires Windows x64.",True);return
+        from .studio_instant_vst3 import kit_root,graph_contract,export,verify_kit
+        from .visual_layout_abi import export_resource
+        if not designed and sys.platform!="win32":self.notify("Instant VST3 export requires Windows x64.",True);return
         if not (kit_root()/"native-kit.json").is_file():
             self.notify("This distribution has no qualified Instant VST3 kit. Advanced build remains available.",True);return
-        try:graph_contract(self.session)
-        except ValueError as exc:self.notify(str(exc),True);return
+        layout=None
+        try:
+            m,_,pack=graph_contract(self.session)
+            if designed:
+                from .studio_visual import validate_layout
+                self.visual.sync(self.session)
+                layout=validate_layout(self.visual.doc,self.session)
+                export_resource(layout,m,self.session.spec['product_uuid'],pack,verify_kit(kit_root()))
+        except (ValueError,OSError) as exc:self.notify(str(exc),True);return
+        if sys.platform!="win32":self.notify("Instant VST3 export requires Windows x64.",True);return
         dest=filedialog.asksaveasfilename(defaultextension=".zip",filetypes=[("Qualified VST3 ZIP","*.zip")])
         if not dest:return
         from .studio_workbench import Session
         snapshot=self.session.snapshot() if isinstance(self.session,SignalSession) else Session(self.session.prompt,self.session.spec["product_uuid"])
         for id,value in self.session.values.items():snapshot.set(id,value)
+        if designed:
+            try:
+                sm,_,sp=graph_contract(snapshot)
+                export_resource(layout,sm,snapshot.spec["product_uuid"],sp,verify_kit(kit_root()))
+            except (ValueError,OSError) as exc:self.notify(str(exc),True);return
         self.tabs.select(self.build_tab)
         self.write(self.log,"Exporting the precompiled native adapter and running the bundled VST3 validator (no compiler)...")
-        self.start("native",lambda:export(snapshot,dest))
+        self.start("native",lambda:export(snapshot,dest,layout=layout))
     def build_native(self):
         if self.busy or not self.session:return
         from .studio_native import compatible,export,NATIVE_REV,SDK_REV

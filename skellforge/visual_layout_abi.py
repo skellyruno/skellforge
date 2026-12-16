@@ -56,6 +56,8 @@ def export_resource(doc, manifest, product_uuid, pack, kit):
     """Never send a layout to an old adapter that silently ignores it."""
     if kit.get('visual_layout_abi') != ABI:
         raise ValueError('Installed native kit does not support designed layouts; use a qualified SKFGUI01 kit or regular VST3 export.')
+    if kit.get('visual_layout_graphs') != ['SKFGPK01'] or pack[:8] != b'SKFGPK01':
+        raise ValueError('Designed export is qualified for generic EQ/compressor/saturation graphs only; use Layout Kit for other graphs.')
     resource = encode_layout(doc,manifest,product_uuid)
     if len(pack)<96 or pack[:8] not in (b'SKFGPK01',b'SKFGSG01',b'SKFGUP01') or pack[16:32]!=resource[48:64] or pack[64:96]!=resource[16:48]:
         raise ValueError('Layout does not match exported native graph')

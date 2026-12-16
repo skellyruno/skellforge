@@ -48,6 +48,18 @@ elif '--smoke' in sys.argv or '--instant-smoke' in sys.argv:
             if '--instant-smoke' in sys.argv and (root/'native-kit/native-kit.json').is_file():
                 from skellforge.studio_instant_vst3 import export
                 result=export(app.session,p/'instant-vst3.zip')
+                from skellforge.studio_instant_vst3 import verify_kit
+                km=verify_kit(root/'native-kit')
+                if km.get('visual_layout_abi')=='SKFGUI01':
+                    from skellforge.studio_visual import default_layout
+                    design=default_layout(app.session)
+                    design['components'][0]['kind']='fader'
+                    design['components'][0]['text']='Qualification fader'
+                    designed=export(app.session,p/'designed-vst3.zip',layout=design)
+                    assert designed['official_validator']=='passed' and designed['visual_layout']['abi']=='SKFGUI01'
+                    with zipfile.ZipFile(p/'designed-vst3.zip') as z:
+                        assert len([n for n in z.namelist() if n.endswith('/visual.skellui')])==1
+                    print('PASS: packaged Studio designed VST3 export and real official validator',flush=True)
                 assert result['compiler_required'] is False and result['official_validator']=='passed'
             from skellforge.factory_signal_plugin import SignalSession
             from skellforge.factory_signal_design import EXAMPLE,design
@@ -144,7 +156,7 @@ def main():
     result=json.loads((out/'smoke-result.json').read_text())
     if result!={'gui':'pass','compiled_dll':'pass','offline_ab':'pass','recall':'pass'}:raise RuntimeError('Incomplete smoke')
     kit_note=' Bundled Instant VST3 export requires no compiler.' if a.instant_kit else ' This package does not include the Instant VST3 kit.'
-    (out/'README.txt').write_text('Extract the entire folder. Open SkellForge Setup.exe for per-user installation, or open SkellForge Studio.exe for portable use. Python/Tk and Instant original EQ/compressor/saturation runtime included. Instant audition requires no compiler. Advanced generated DLL compilation requires installed Visual Studio C++ build tools and CMake. This is a DEV workbench; Custom native VST3 export needs the pinned SkellNative checkout and local complete Steinberg SDK. UI DESIGN allows bound knob/fader/label layout editing and visual ZIP recall; custom layout is not yet rendered by the native adapter. DSP GRAPH constructs serial native projects and opens catalog presets. Live device processing is not yet implemented.\n'+kit_note+'\n',encoding='utf-8')
+    (out/'README.txt').write_text('Extract the entire folder. Open SkellForge Setup.exe for per-user installation, or open SkellForge Studio.exe for portable use. Python/Tk and Instant original EQ/compressor/saturation runtime included. Instant audition requires no compiler. Advanced generated DLL compilation requires installed Visual Studio C++ build tools and CMake. This is a DEV workbench; Custom native VST3 export needs the pinned SkellNative checkout and local complete Steinberg SDK. UI DESIGN allows bound knob/fader/label layout editing and visual ZIP recall; designed export requires a scope-qualified SKFGUI01 native kit (generic EQ/compressor/saturation graphs only). Layout Kit is an offline graph/layout candidate. DSP GRAPH constructs serial native projects and opens catalog presets. Live device processing is not yet implemented.\n'+kit_note+'\n',encoding='utf-8')
     entries={x.relative_to(out).as_posix():hashlib.sha256(x.read_bytes()).hexdigest() for x in out.rglob('*') if x.is_file() and '__pycache__' not in x.parts}
     (out/'package-sha256.json').write_text(json.dumps(entries,indent=2),encoding='utf-8')
     subprocess.run([str(setup),'--smoke'],check=True,timeout=260,cwd=out)
