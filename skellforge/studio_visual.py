@@ -10,10 +10,12 @@ from __future__ import annotations
 import copy,json,math,re,tempfile,zipfile
 from pathlib import Path
 import tkinter as tk
-from tkinter import ttk,filedialog,messagebox
+from tkinter import ttk,filedialog,messagebox,simpledialog
 from .studio_workbench import Session
 from .visual_layout_abi import contract_fingerprint
 from .factory_signal_plugin import SignalSession
+from .factory_unified_product import Product
+from .studio_unified import UnifiedGraph,open_source
 from .factory_plugin_catalog import CATALOG,DISPLAY,preset_bank,session as catalog_session
 from .factory_live_prompt import DEFAULT_ORIGINAL
 from .factory_signal_design import control_hints
@@ -120,8 +122,7 @@ def open_visual(path):
         data=z.read('project.zip');layout=json.loads(z.read('visual-layout.json'))
     with tempfile.TemporaryDirectory() as tmp:
         p=Path(tmp)/'project.zip';p.write_bytes(data)
-        with zipfile.ZipFile(p) as z:signal='signal-session.json' in z.namelist()
-        session=SignalSession.open(p) if signal else Session.open(p)
+        session=open_source(p)
     return session,validate_layout(layout,session)
 
 class Graph:
@@ -176,8 +177,10 @@ class VisualWorkspace:
         shell=tk.Frame(parent,bg=BG);shell.pack(fill='both',expand=True)
         left=tk.Frame(shell,bg=PANEL);left.pack(side='left',fill='y',padx=(0,6))
         app.label(left,'COMPONENTS',color=GREEN,bold=True).pack(anchor='w',padx=8,pady=2)
-        self.list=tk.Listbox(left,bg=PANEL,fg=WHITE,selectbackground='#34512c',selectforeground=WHITE,relief='flat',exportselection=False,width=18,height=4,highlightthickness=0)
-        self.list.pack(fill='both',expand=True,padx=5)
+        component_list=tk.Frame(left,bg=PANEL);component_list.pack(fill='both',expand=True,padx=5)
+        self.list=tk.Listbox(component_list,bg=PANEL,fg=WHITE,selectbackground='#34512c',selectforeground=WHITE,relief='flat',exportselection=False,width=18,height=4,highlightthickness=0)
+        scrollbar=ttk.Scrollbar(component_list,orient='vertical',command=self.list.yview,style='Forge.Vertical.TScrollbar');scrollbar.pack(side='right',fill='y')
+        self.list.configure(yscrollcommand=scrollbar.set);self.list.pack(side='left',fill='both',expand=True)
         self.list.bind('<<ListboxSelect>>',self.list_select)
         for kind in KINDS:
             btn=app.button(left,'+ '+kind.upper(),lambda k=kind:self.add(k),color=RAISED,fg=WHITE);btn.configure(pady=3);btn.pack(fill='x',padx=5,pady=2)
@@ -238,7 +241,7 @@ class VisualWorkspace:
             self.put(self.width,self.doc['width']);self.put(self.height,self.doc['height'])
             for i,c in enumerate(self.doc['components']):
                 self.list.insert('end',c['text'] or c['kind'])
-                if c['id']==self.selected:self.list.selection_set(i)
+                if c['id']==self.selected:self.list.selection_set(i);self.list.see(i)
         if not self.item():self.selected=None
         self.inspect();self.draw()
     def inspect(self):
@@ -347,7 +350,11 @@ class GraphWorkspace:
         app.button(top,'OPEN CATALOG',self.load_catalog).pack(side='left',padx=4)
         app.label(parent,'SERIAL DSP  /  IN → STAGES → OUT  /  changes create a new identity',color=MUTED,size=10).pack(anchor='w',padx=8,pady=6)
         bar=tk.Frame(parent,bg=BG);bar.pack(fill='x',pady=4)
-        for kind in STAGES:app.button(bar,'+ '+kind.upper(),lambda k=kind:self.add(k),color=RAISED,fg=WHITE).pack(side='left',padx=4)
+        self.stage_bar=tk.Frame(bar,bg=BG);self.stage_bar.pack(side='left')
+        self.mode=ttk.Combobox(self.stage_bar,values=('Generic','Unified'),state='readonly',width=8,style='Forge.TCombobox');self.mode.current(0);self.mode.pack(side='left',padx=2)
+        self.mode.bind('<<ComboboxSelected>>',self.change_mode)
+        self.stage_buttons=tk.Frame(self.stage_bar,bg=BG);self.stage_buttons.pack(side='left')
+        self.configure_stage_buttons()
         for name,fn in [('UP',lambda:self.move(-1)),('DOWN',lambda:self.move(1)),('REMOVE',self.remove)]:
             app.button(bar,name,fn,color=RAISED,fg=WHITE).pack(side='left',padx=3)
         app.button(bar,'CREATE PROJECT',self.create).pack(side='right',padx=4)
@@ -359,17 +366,39 @@ class GraphWorkspace:
         self.canvas.bind('<Button-1>',self.down);self.canvas.bind('<ButtonRelease-1>',self.up)
         self.refresh()
     def sync(self,session):
-        if session is not self.session:self.session=session;self.graph=Graph(session);self.refresh()
+        if session is not self.session:
+            self.session=session;self.graph=UnifiedGraph(session) if isinstance(session,Product) else Graph(session)
+            self.mode.set('Unified' if isinstance(self.graph,UnifiedGraph) else 'Generic');self.configure_stage_buttons();self.refresh()
+    def change_mode(self,event=None):
+        old='Unified' if isinstance(self.graph,UnifiedGraph) else 'Generic'
+        if self.app.busy or self.mode.get()==old:self.mode.set(old);return
+        if self.graph.nodes and not messagebox.askyesno('Change draft type','Discard the current graph draft? The open project remains unchanged.',parent=self.app.root):self.mode.set(old);return
+        self.graph=UnifiedGraph(self.session) if self.mode.get()=='Unified' else Graph(self.session)
+        self.configure_stage_buttons();self.refresh()
+    def configure_stage_buttons(self):
+        for child in self.stage_buttons.winfo_children():child.destroy()
+        kinds=('signal','spectral') if self.mode.get()=='Unified' else STAGES
+        for kind in kinds:self.app.button(self.stage_buttons,'+ '+kind.upper(),lambda k=kind:self.add(k),color=RAISED,fg=WHITE).pack(side='left',padx=2)
+        if self.mode.get()=='Unified':self.app.button(self.stage_buttons,'EDIT',self.edit_stage,color=RAISED,fg=WHITE).pack(side='left',padx=2)
+    def edit_stage(self):
+        if self.app.busy or not isinstance(self.graph,UnifiedGraph) or not self.list.curselection():return
+        i=self.list.curselection()[0];stage=self.graph.nodes[i]
+        clause=simpledialog.askstring('Edit stage','Replace '+stage.key+' ('+stage.kind+') with one explicit signal: or spectral: design clause. Unchanged stages retain their values.',initialvalue=stage.kind+': ',parent=self.app.root)
+        if clause is not None:
+            try:self.graph.edit(i,clause);self.refresh(i)
+            except ValueError as exc:self.app.notify(str(exc),True)
+    def kind(self,node):return node.kind if isinstance(self.graph,UnifiedGraph) else node['kind']
+    def node_label(self,node):return node.key+' / '+node.kind.upper() if isinstance(self.graph,UnifiedGraph) else self.kind(node).upper()
     def presets(self):
         self.preset['values']=list(preset_bank(self.catalog.get()));self.preset.current(0)
     def refresh(self,index=None):
         self.list.delete(0,'end')
-        for i,n in enumerate(self.graph.nodes):self.list.insert('end',f'{i+1:02d}  {n["kind"].upper()}')
+        for i,n in enumerate(self.graph.nodes):self.list.insert('end',f'{i+1:02d}  {self.node_label(n)}')
         if index is not None and 0<=index<len(self.graph.nodes):self.list.selection_set(index)
         self.draw()
     def draw(self):
         cv=self.canvas;cv.delete('all')
-        w,h=max(1,cv.winfo_width()),max(1,cv.winfo_height());nodes=['INPUT']+[n['kind'].upper() for n in self.graph.nodes]+['OUTPUT']
+        w,h=max(1,cv.winfo_width()),max(1,cv.winfo_height());nodes=['INPUT']+[self.node_label(n) for n in self.graph.nodes]+['OUTPUT']
         step=min(56,max(20,(h-20)/len(nodes)));boxw=min(250,max(50,w-20));x=w/2;start=(h-step*len(nodes))/2
         self.node_rects=[]
         for i,n in enumerate(nodes):

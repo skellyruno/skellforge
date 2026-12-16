@@ -86,6 +86,19 @@ elif '--smoke' in sys.argv or '--instant-smoke' in sys.argv:
             sr=audition(signal,p/'signal-ab',instant=True)
             assert sr['runtime']=='bundled-signal' and sr['difference_rms']>0
             signal.export(p/'signal.zip');assert SignalSession.open(p/'signal.zip').capsule()==signal.capsule()
+            # Exercise actual Unified authoring and latency-compensated native audition.
+            from skellforge.factory_unified_product import Product
+            app.prompt.delete(0,'end');app.prompt.insert(0,'Unified: spectral: reduce muddiness; signal: soft clip with drive 2')
+            with patch('skellforge.studio_app.messagebox.askyesno',return_value=True):app.create()
+            app.root.update();product=app.session
+            assert isinstance(product,Product) and len(product.values)==10
+            app.graph.move(-1)
+            u=audition(product,p/'unified-ab',instant=True)
+            assert u['runtime']=='bundled-unified' and u['latency_compensated'] and u['latency_samples']==512 and u['difference_rms']>0
+            save_visual(product,app.visual.doc,p/'unified-visual.zip')
+            restored,unified_layout=open_visual(p/'unified-visual.zip')
+            assert restored.instant_pack()==product.instant_pack() and restored.preset()==product.preset()
+            print('PASS actual Unified Studio authoring, native latency-compensated audition and visual recall',flush=True)
             if '--instant-smoke' in sys.argv and (root/'native-kit/native-kit.json').is_file():
                 from skellforge.studio_instant_vst3 import verify_kit,export
                 km=verify_kit(root/'native-kit')
@@ -178,6 +191,10 @@ def main():
     subprocess.run(['cmake','-S',str(build/'signal'),'-B',str(build/'signal-build'),'-A','x64'],check=True,timeout=120)
     subprocess.run(['cmake','--build',str(build/'signal-build'),'--config','Release'],check=True,timeout=120)
     shutil.copy2(build/'signal-build'/'Release'/'forge-signal.dll',runtime/'forge-signal.dll')
+    subprocess.run([sys.executable,'-c','from skellforge.factory_unified_product import emit; import sys; emit(sys.argv[1])',str(build/'unified')],cwd=root,check=True,timeout=30)
+    subprocess.run(['cmake','-S',str(build/'unified'),'-B',str(build/'unified-build'),'-A','x64'],check=True,timeout=120)
+    subprocess.run(['cmake','--build',str(build/'unified-build'),'--config','Release'],check=True,timeout=120)
+    shutil.copy2(build/'unified-build'/'Release'/'forge-unified.dll',runtime/'forge-unified.dll')
     (build/'CMakeLists.txt').write_text('cmake_minimum_required(VERSION 3.20)\nproject(StudioLauncher LANGUAGES CXX)\nadd_executable(Studio WIN32 launcher.cpp)\ntarget_compile_features(Studio PRIVATE cxx_std_17)\nset_property(TARGET Studio PROPERTY MSVC_RUNTIME_LIBRARY MultiThreaded)\nadd_executable(Setup WIN32 launcher.cpp)\ntarget_compile_features(Setup PRIVATE cxx_std_17)\ntarget_compile_definitions(Setup PRIVATE FORGE_SETUP=1)\nset_property(TARGET Setup PROPERTY MSVC_RUNTIME_LIBRARY MultiThreaded)\n',encoding='utf-8')
     shutil.copy2(root/'tools'/'studio_launcher.cpp',build/'launcher.cpp')
     subprocess.run(['cmake','-S',str(build),'-B',str(build/'build'),'-A','x64'],check=True,timeout=120)
@@ -188,7 +205,7 @@ def main():
     result=json.loads((out/'smoke-result.json').read_text())
     if result!={'gui':'pass','compiled_dll':'pass','offline_ab':'pass','recall':'pass'}:raise RuntimeError('Incomplete smoke')
     kit_note=' Bundled Instant VST3 export requires no compiler.' if a.instant_kit else ' This package does not include the Instant VST3 kit.'
-    (out/'README.txt').write_text('Extract the entire folder. Open SkellForge Setup.exe for per-user installation, or open SkellForge Studio.exe for portable use. Python/Tk and Instant original EQ/compressor/saturation runtime included. Instant audition requires no compiler. Advanced generated DLL compilation requires installed Visual Studio C++ build tools and CMake. This is a DEV workbench; Custom native VST3 export needs the pinned SkellNative checkout and local complete Steinberg SDK. UI DESIGN allows bound knob/fader/label layout editing and visual ZIP recall; designed export requires a scope-qualified SKFGUI01 native kit. Expanded kits support generic, qualified Signal versions and Unified graph resources; Grasp Pro retains its original editor. Layout Kit is an offline graph/layout candidate. DSP GRAPH constructs serial native projects and opens catalog presets. Live device processing is not yet implemented.\n'+kit_note+'\n',encoding='utf-8')
+    (out/'README.txt').write_text('Extract the entire folder. Open SkellForge Setup.exe for per-user installation, or open SkellForge Studio.exe for portable use. Python/Tk and bundled generic, Signal and Unified runtimes included. Instant audition requires no compiler. Advanced generated DLL compilation requires installed Visual Studio C++ build tools and CMake. This is a DEV workbench; Custom native VST3 export needs the pinned SkellNative checkout and local complete Steinberg SDK. UI DESIGN allows bound knob/fader/label layout editing and visual ZIP recall; designed export requires a scope-qualified SKFGUI01 native kit. Expanded kits support generic, qualified Signal versions and Unified graph resources; Grasp Pro retains its original editor. Layout Kit is an offline graph/layout candidate. DSP GRAPH constructs generic and Unified serial drafts and opens catalog presets; structural changes create a new product identity. Live device processing is not yet implemented.\n'+kit_note+'\n',encoding='utf-8')
     entries={x.relative_to(out).as_posix():hashlib.sha256(x.read_bytes()).hexdigest() for x in out.rglob('*') if x.is_file() and '__pycache__' not in x.parts}
     (out/'package-sha256.json').write_text(json.dumps(entries,indent=2),encoding='utf-8')
     subprocess.run([str(setup),'--smoke'],check=True,timeout=260,cwd=out)

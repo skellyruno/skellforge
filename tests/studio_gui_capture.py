@@ -105,3 +105,29 @@ class GUI(unittest.TestCase):
             print('PASS real Tk window, graph and original designs, minimum-width toolbar and actual captures',flush=True)
         finally:
             with patch('skellforge.studio_app.messagebox.askyesno',return_value=True):app._close()
+
+    def test_unified_graph_and_visual_recall(self):
+        from skellforge.factory_unified_product import Product
+        from PIL import ImageGrab
+        app=StudioApp()
+        try:
+            app.root.geometry('960x680');app.root.update()
+            app.prompt.delete(0,'end');app.prompt.insert(0,'Unified: spectral: reduce muddiness; signal: soft clip with drive 2')
+            app.create();app.root.update();self.assertIsInstance(app.session,Product)
+            self.assertEqual(len(app.modules.winfo_children()),2)
+            old=app.session;old_state=old.preset();app.tabs.select(app.graph_tab);app.root.update()
+            g=app.graph;self.assertEqual(g.mode.get(),'Unified');g.add('signal');g.move(-1);app.root.update()
+            dest=Path(os.environ['FORGE_STUDIO_CAPTURE']);ImageGrab.grab().save(dest.with_name('studio-unified-graph.png'))
+            with patch('skellforge.studio_app.messagebox.askyesno',return_value=True):g.create()
+            app.root.update();self.assertEqual(len(app.session.values),15);self.assertNotEqual(old.product,app.session.product);self.assertEqual(old_state,old.preset())
+            app.tabs.select(app.visual_tab);app.root.update();v=app.visual;v.add('fader');v.put(v.value,'.73');v.apply();app.root.update()
+            ImageGrab.grab().save(dest.with_name('studio-unified-visual.png'))
+            with tempfile.TemporaryDirectory() as tmp:
+                path=Path(tmp)/'unified.zip';state=app.session.preset()
+                with patch('skellforge.studio_visual.filedialog.asksaveasfilename',return_value=str(path)):v.save()
+                self.assertTrue(path.exists())
+                with patch('skellforge.studio_app.filedialog.askopenfilename',return_value=str(path)),patch('skellforge.studio_app.messagebox.askyesno',return_value=True):app.open_project()
+                app.root.update();self.assertIsInstance(app.session,Product);self.assertEqual(len(app.visual.doc['components']),16);self.assertEqual(app.session.preset(),state)
+            print('PASS actual Unified stage editing, visual binding, new identity and source recall',flush=True)
+        finally:
+            with patch('skellforge.studio_app.messagebox.askyesno',return_value=True):app._close()
