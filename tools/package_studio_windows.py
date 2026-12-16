@@ -91,6 +91,20 @@ elif '--smoke' in sys.argv or '--instant-smoke' in sys.argv:
                 km=verify_kit(root/'native-kit')
                 if km['abi'] in ('SKFGPK01+SKFGSG01','SKFGPK01+SKFGSG01+SKFGUP01'):
                     report=export(signal,p/'signal-vst3.zip');assert report['official_validator']=='passed'
+                    if 'SKFGSG01' in km.get('visual_layout_graphs',[]):
+                        from skellforge.studio_visual import default_layout
+                        from skellforge.visual_layout_abi import encode_layout
+                        from skellforge.studio_instant_vst3 import graph_contract
+                        designed=default_layout(spectral)
+                        report=export(spectral,p/'spectral-designed.zip',layout=designed)
+                        assert report['official_validator']=='passed' and report['visual_layout']['abi']=='SKFGUI01'
+                        with zipfile.ZipFile(p/'spectral-designed.zip') as z:
+                            names=[n for n in z.namelist() if n.endswith('/visual.skellui')]
+                            m,_,pack=graph_contract(spectral)
+                            assert len(names)==1 and z.read(names[0])==encode_layout(designed,m,spectral.spec['product_uuid'])
+                            assert z.read(names[0].replace('visual.skellui','instant.skellgraph'))==pack
+                            assert z.read('studio.forgepreset')==spectral.preset()
+                        print('PASS: installed designed Signal export',flush=True)
                     if verify_kit(root/'native-kit').get('signal_ir_max',2)>=3:
                         report=export(echo,p/'echo-vst3.zip');assert report['official_validator']=='passed'
                     if verify_kit(root/'native-kit').get('signal_ir_max',2)>=4:
@@ -102,10 +116,25 @@ elif '--smoke' in sys.argv or '--instant-smoke' in sys.argv:
                         for id,value in zip(grasp.values,preset_bank('grasp_pro')['Dynamic Contrast']):grasp.set(id,value)
                         gr=audition(grasp,p/'grasp-pro-ab',instant=True);assert gr['difference_rms']>0
                         report=export(grasp,p/'grasp-pro-vst3.zip');assert report['official_validator']=='passed'
+                        if 'SKFGSG01' in km.get('visual_layout_graphs',[]):
+                            try:export(grasp,p/'grasp-custom.zip',layout=default_layout(grasp))
+                            except ValueError as exc:assert 'meter' in str(exc) and not (p/'grasp-custom.zip').exists()
+                            else:raise AssertionError('Protected meter layout accepted')
                 if km['abi']=='SKFGPK01+SKFGSG01+SKFGUP01':
                     from skellforge.factory_unified_product import Product
                     product=Product.from_description('spectral: reduce muddiness; signal: soft clip with drive 2')
                     report=export(product,p/'unified-vst3.zip');assert report['official_validator']=='passed'
+                    if 'SKFGUP01' in km.get('visual_layout_graphs',[]):
+                        designed=default_layout(product)
+                        report=export(product,p/'unified-designed.zip',layout=designed)
+                        assert report['official_validator']=='passed' and report['visual_layout']['abi']=='SKFGUI01'
+                        with zipfile.ZipFile(p/'unified-designed.zip') as z:
+                            names=[n for n in z.namelist() if n.endswith('/visual.skellui')]
+                            m,_,pack=graph_contract(product)
+                            assert len(names)==1 and z.read(names[0])==encode_layout(designed,m,product.spec['product_uuid'])
+                            assert z.read(names[0].replace('visual.skellui','instant.skellgraph'))==pack
+                            assert z.read('studio.forgepreset')==product.preset()
+                        print('PASS: installed designed Unified export',flush=True)
         with patch('skellforge.studio_app.messagebox.askyesno',return_value=True):
             app.create(True)
         app.root.update();assert len(app.session.values)==21
@@ -159,7 +188,7 @@ def main():
     result=json.loads((out/'smoke-result.json').read_text())
     if result!={'gui':'pass','compiled_dll':'pass','offline_ab':'pass','recall':'pass'}:raise RuntimeError('Incomplete smoke')
     kit_note=' Bundled Instant VST3 export requires no compiler.' if a.instant_kit else ' This package does not include the Instant VST3 kit.'
-    (out/'README.txt').write_text('Extract the entire folder. Open SkellForge Setup.exe for per-user installation, or open SkellForge Studio.exe for portable use. Python/Tk and Instant original EQ/compressor/saturation runtime included. Instant audition requires no compiler. Advanced generated DLL compilation requires installed Visual Studio C++ build tools and CMake. This is a DEV workbench; Custom native VST3 export needs the pinned SkellNative checkout and local complete Steinberg SDK. UI DESIGN allows bound knob/fader/label layout editing and visual ZIP recall; designed export requires a scope-qualified SKFGUI01 native kit (generic EQ/compressor/saturation graphs only). Layout Kit is an offline graph/layout candidate. DSP GRAPH constructs serial native projects and opens catalog presets. Live device processing is not yet implemented.\n'+kit_note+'\n',encoding='utf-8')
+    (out/'README.txt').write_text('Extract the entire folder. Open SkellForge Setup.exe for per-user installation, or open SkellForge Studio.exe for portable use. Python/Tk and Instant original EQ/compressor/saturation runtime included. Instant audition requires no compiler. Advanced generated DLL compilation requires installed Visual Studio C++ build tools and CMake. This is a DEV workbench; Custom native VST3 export needs the pinned SkellNative checkout and local complete Steinberg SDK. UI DESIGN allows bound knob/fader/label layout editing and visual ZIP recall; designed export requires a scope-qualified SKFGUI01 native kit. Expanded kits support generic, qualified Signal versions and Unified graph resources; Grasp Pro retains its original editor. Layout Kit is an offline graph/layout candidate. DSP GRAPH constructs serial native projects and opens catalog presets. Live device processing is not yet implemented.\n'+kit_note+'\n',encoding='utf-8')
     entries={x.relative_to(out).as_posix():hashlib.sha256(x.read_bytes()).hexdigest() for x in out.rglob('*') if x.is_file() and '__pycache__' not in x.parts}
     (out/'package-sha256.json').write_text(json.dumps(entries,indent=2),encoding='utf-8')
     subprocess.run([str(setup),'--smoke'],check=True,timeout=260,cwd=out)

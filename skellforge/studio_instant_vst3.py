@@ -17,7 +17,7 @@ from .factory_live_prompt import compile_prompt
 from .factory_instant_pack import encode
 from .factory_qualify import run_hidden
 from .studio_native import pe64,compatible
-from .visual_layout_abi import export_resource,RESOURCE,ABI
+from .visual_layout_abi import export_resource,RESOURCE,ABI,layout_scope
 
 VARIANT='instant-vst3-dev'
 KIT_FILES=('adapter.vst3','moduleinfotool.exe','validator.exe','LICENSE-Steinberg.txt')
@@ -45,8 +45,7 @@ def verify_kit(root):
     m=json.loads((root/'native-kit.json').read_text(encoding='utf-8'))
     if m.get('schema')!=1 or m.get('abi') not in ('SKFGPK01','SKFGPK01+SKFGSG01','SKFGPK01+SKFGSG01+SKFGUP01') or set(m.get('files',{}))!=set(KIT_FILES):
         raise ValueError('Unexpected Instant native kit')
-    if ('visual_layout_abi' in m or 'visual_layout_graphs' in m) and (m.get('visual_layout_abi')!=ABI or m.get('visual_layout_graphs')!=['SKFGPK01']):
-        raise ValueError('Unsupported visual layout qualification scope')
+    layout_scope(m)
     for name in KIT_FILES:
         p=root/name
         if not p.is_file() or p.is_symlink() or digest(p.read_bytes())!=m['files'][name]:

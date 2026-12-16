@@ -60,12 +60,38 @@ def encode_layout(doc, manifest, product_uuid):
     return bytes(out)
 
 
+GRAPH_FAMILIES = ('SKFGPK01','SKFGSG01','SKFGUP01')
+SIGNAL_LAYOUT_VERSIONS = (2,3,4)
+PROTECTED_METER_UUID = uuid.UUID('2d70ec50-73df-494e-bc82-a67cabf06207')
+
+
+def layout_scope(kit):
+    """Validate canonical capability declarations; no capability inferred from ABI alone."""
+    fields=('visual_layout_abi','visual_layout_graphs','visual_layout_signal_versions')
+    if not any(k in kit for k in fields):return ()
+    graphs=kit.get('visual_layout_graphs')
+    if kit.get('visual_layout_abi')!=ABI:raise ValueError('Unsupported visual layout ABI')
+    if graphs==[GRAPH_FAMILIES[0]] and 'visual_layout_signal_versions' not in kit:return tuple(graphs)
+    versions=kit.get('visual_layout_signal_versions')
+    if (graphs==list(GRAPH_FAMILIES) and type(versions) is list and
+        all(type(v) is int for v in versions) and versions==list(SIGNAL_LAYOUT_VERSIONS) and
+        kit.get('abi')=='+'.join(GRAPH_FAMILIES) and type(kit.get('signal_ir_max')) is int and kit['signal_ir_max']>=4):
+        return tuple(graphs)
+    raise ValueError('Unsupported visual layout qualification scope')
+
+
 def export_resource(doc, manifest, product_uuid, pack, kit):
     """Never send a layout to an old adapter that silently ignores it."""
-    if kit.get('visual_layout_abi') != ABI:
-        raise ValueError('Installed native kit does not support designed layouts; use a qualified SKFGUI01 kit or regular VST3 export.')
-    if kit.get('visual_layout_graphs') != ['SKFGPK01'] or pack[:8] != b'SKFGPK01':
-        raise ValueError('Designed export is qualified for generic EQ/compressor/saturation graphs only; use Layout Kit for other graphs.')
+    graphs=layout_scope(kit)
+    if not graphs:
+        raise ValueError('Installed native kit does not support designed layouts; use Layout Kit or regular VST3 export.')
+    if len(pack)<100 or pack[:8] not in tuple(g.encode() for g in graphs):
+        raise ValueError('Graph is outside qualified layout scope (legacy kits support generic graphs only).')
+    if pack[:8]==b'SKFGSG01':
+        if pack[16:32]==PROTECTED_METER_UUID.bytes:
+            raise ValueError('Grasp Pro requires its original gain-reduction meter; use regular VST3 export.')
+        if len(pack)<188 or pack[176:184] not in tuple(f'SKSIG00{v}'.encode() for v in SIGNAL_LAYOUT_VERSIONS):
+            raise ValueError('Signal instruction version outside qualified custom layout scope; use regular VST3 export.')
     resource = encode_layout(doc,manifest,product_uuid)
     if len(pack)<96 or pack[:8] not in (b'SKFGPK01',b'SKFGSG01',b'SKFGUP01') or pack[16:32]!=resource[48:64] or pack[64:96]!=resource[16:48]:
         raise ValueError('Layout does not match exported native graph')

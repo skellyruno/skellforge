@@ -172,7 +172,7 @@ class VisualWorkspace:
         top=tk.Frame(parent,bg=BG);top.pack(fill='x',pady=6)
         for name,fn in [('SAVE VISUAL PROJECT',self.save),('LAYOUT KIT',self.export_candidate),('DESIGNED VST3',lambda:app.export_instant_vst3(designed=True)),('UNDO',self.undo),('REDO',self.redo)]:
             app.button(top,name,fn,color=RAISED,fg=GREEN).pack(side='left',padx=4)
-        app.label(parent,'DESIGNED VST3: qualified generic graphs only. LAYOUT KIT: graph + layout, no binary.',color=MUTED,size=9).pack(anchor='w',padx=5,pady=(0,4))
+        app.label(parent,'DESIGNED VST3: kit-qualified graphs. LAYOUT KIT: graph + layout, no binary.',color=MUTED,size=9).pack(anchor='w',padx=5,pady=(0,4))
         shell=tk.Frame(parent,bg=BG);shell.pack(fill='both',expand=True)
         left=tk.Frame(shell,bg=PANEL);left.pack(side='left',fill='y',padx=(0,6))
         app.label(left,'COMPONENTS',color=GREEN,bold=True).pack(anchor='w',padx=8,pady=2)
