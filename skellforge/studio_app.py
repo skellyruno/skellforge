@@ -105,6 +105,8 @@ class StudioApp:
         self.summary=self.label(design_bar,"Create a project from your prompt.",color=MUTED,size=11)
         self.summary.pack(side="left",padx=6,pady=8)
         self.button(design_bar,"SAVE PROJECT",self.export,color=RAISED,fg=GREEN).pack(side="right",padx=6)
+        from .studio_wizard import show_circuit
+        self.button(design_bar,"CIRCUIT",lambda:show_circuit(self),color=RAISED,fg=WHITE).pack(side="right",padx=6)
         shell=tk.Frame(self.design,bg=BG);shell.pack(fill="both",expand=True)
         self.canvas=tk.Canvas(shell,bg=BG,highlightthickness=0);self.canvas.pack(side="left",fill="both",expand=True)
         scroll=ttk.Scrollbar(shell,orient="vertical",command=self.canvas.yview,style="Forge.Vertical.TScrollbar");scroll.pack(side="right",fill="y")

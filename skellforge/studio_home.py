@@ -20,7 +20,7 @@ class HomeWorkspace:
         tk.Label(main,text='Create a plugin',bg=BG,fg=WHITE,font=('Segoe UI',25,'bold')).pack(pady=(2,0))
         tk.Label(main,text='One project. Original DSP. Your own interface.',bg=BG,fg=MUTED,font=('Segoe UI',10)).pack(pady=(0,10))
         cards=tk.Frame(main,bg=BG);cards.pack(fill='x');cards.columnconfigure((0,1),weight=1,uniform='action')
-        self.assistant=self.card(cards,0,'Use Build Assistant','Describe a sound or processing chain.\nStart from the existing prompt builder.',self.assist)
+        self.assistant=self.card(cards,0,'Use Build Assistant','Name it, describe the sound, and shape the UI.\nCreate a bound native graph and layout.',self.assist)
         self.manual=self.card(cards,1,'Build Manually','Start a blank graph draft.\nAdd, arrange and bind your own stages.',self.manual_start)
         links=tk.Frame(main,bg=BG);links.pack(pady=(9,7))
         self.import_btn=self.button(links,'Import source / ZIP',self.import_source);self.import_btn.pack(side='left',padx=5)
@@ -66,8 +66,9 @@ class HomeWorkspace:
         for b in (self.source,self.vst,self.graph):b.configure(state='normal' if active else 'disabled')
     def assist(self):
         if self.app.busy:return
-        self.app.tabs.select(self.app.design);self.app.prompt.focus_set();self.app.prompt.selection_range(0,'end')
-        self.app.notify('Describe your plugin, then Create. Existing bounded prompt/equation engine; no remote AI request.')
+        from .studio_wizard import CreationWizard
+        if getattr(self,'wizard',None) and self.wizard.window.winfo_exists():self.wizard.window.lift();return
+        self.wizard=CreationWizard(self.app)
     def manual_start(self):
         if self.app.busy:return
         g=self.app.graph

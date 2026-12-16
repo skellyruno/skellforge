@@ -18,8 +18,10 @@ class HomeGUI(unittest.TestCase):
             if os.getenv('FORGE_HOME_CAPTURE'):
                 from PIL import ImageGrab
                 ImageGrab.grab().save(os.environ['FORGE_HOME_CAPTURE'])
-            h.assistant.invoke();app.root.update();self.assertTrue(app.prompt.winfo_ismapped())
-            app.create();app.root.update();original=app.session;state=original.preset()
+            h.assistant.invoke();app.root.update();wizard=h.wizard
+            wizard.title.set('LOCK N');wizard.subtitle.set('Compression / Saturation');wizard.advance();wizard.advance();wizard.advance();wizard.advance();app.root.update()
+            original=app.session;self.assertIsNotNone(original);state=original.preset()
+            self.assertIn('LOCK N',[c['text'] for c in app.visual.doc['components']])
             app.tabs.select(app.home_tab);app.root.update();self.assertEqual(h.vst['state'],'normal')
             with patch('skellforge.studio_home.messagebox.askyesno',return_value=True):h.manual.invoke()
             app.root.update();self.assertEqual(app.tabs.select(),str(app.graph_tab));self.assertEqual(app.graph.graph.nodes,[])
