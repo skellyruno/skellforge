@@ -13,6 +13,7 @@ on:
       - "skellforge/**"
       - "templates/**"
       - "skellforge/data/templates/**"
+      - ".github/workflows/windows-vst3-smoke.yml"
 permissions:
   contents: read
 # Cancel only superseded development runs. Main, manual, production, release
@@ -36,8 +37,29 @@ jobs:
         run: |
           python -m skellforge new "Skell Forge Smoke" generated-smoke --code SF90
           python -m skellforge validate generated-smoke
-      - name: Build JUCE and pinned SkellCore VST3
-        run: cmake -S generated-smoke -B generated-smoke/build -A x64
+      - name: Require authorized private dependency access
+        shell: pwsh
+        env:
+          SKELLCORE_READ_TOKEN: ${{ secrets.SKELLCORE_READ_TOKEN }}
+        run: |
+          if (-not $env:SKELLCORE_READ_TOKEN) {
+            throw "SkellCore access blocked: configure SKELLCORE_READ_TOKEN with read-only Contents access to the pinned private dependency. Never use a credential from a fork."
+          }
+      - name: Checkout pinned SkellCore source
+        uses: actions/checkout@v5
+        with:
+          repository: skellyruno/skellcore-vst-template
+          ref: 268cf6ba43e2a7fbb7e7b39bd3855663e00089f2
+          path: references/core
+          token: ${{ secrets.SKELLCORE_READ_TOKEN }}
+          persist-credentials: false
+      - name: Verify pinned dependency and build JUCE VST3
+        shell: pwsh
+        run: |
+          $rev = git -C references/core rev-parse HEAD
+          if ($LASTEXITCODE -or $rev -ne '268cf6ba43e2a7fbb7e7b39bd3855663e00089f2') { throw "SkellCore revision mismatch" }
+          cmake -S generated-smoke -B generated-smoke/build -A x64 "-DSKELLCORE_PATH=$PWD/references/core"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Compile Release plugin
         run: cmake --build generated-smoke/build --config Release --parallel 2
       - name: Verify exact output and bundle it

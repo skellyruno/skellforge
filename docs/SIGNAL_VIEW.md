@@ -1,0 +1,3 @@
+# Signal graph view
+
+Generate a Signal 2 IR manifest with SkellLang `python -m skelllang.signal2 GRAPH CONTROLS graph.json --manifest`, then `python -m skellforge signal-view graph.json graph.svg`. The read-only renderer displays the actual ordered graph and control bindings; it is not a live editor, screenshot or executable DSP. Bounded strict input subset, XML escaping, no embedded script, exclusive output creation. The compiler remains the authority for graph semantics. CLI tests cover malformed input and overwrite refusal. Visual inspection and interactive editor integration remain required.
