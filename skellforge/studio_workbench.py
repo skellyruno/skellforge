@@ -171,9 +171,15 @@ print(json.dumps({'rate':rate,'frames':n,'dry':metrics(l,r),'wet':metrics(wetL,w
 def audition(session,destination,input_file=None,*,values=None,instant=False):
     # Only a binary built by this live session and still matching its digest.
     from .factory_signal_plugin import SignalSession
+    from .factory_unified_product import Product
+    unified=isinstance(session,Product)
     signal=isinstance(session,SignalSession)
     graph=None
-    if signal:
+    if unified:
+        binary=Path(__file__).resolve().parents[2]/'runtime'/'forge-unified.dll'
+        if not binary.is_file():raise ValueError('Bundled Unified runtime unavailable')
+        graph=session.capsule().hex()
+    elif signal:
         binary=Path(__file__).resolve().parents[2]/'runtime'/'forge-signal.dll'
         if not binary.is_file():raise ValueError('Bundled signal runtime unavailable')
         graph=session.capsule().hex()
@@ -187,7 +193,18 @@ def audition(session,destination,input_file=None,*,values=None,instant=False):
         raise ValueError('Invalid audition snapshot')
     dest=Path(destination).resolve();dest.mkdir()
     script=AUDITION
-    if signal:
+    if unified:
+        script=script.replace('binary,destination,params,input_file=sys.argv[1:]','binary,destination,params,input_file,graph=sys.argv[1:]')
+        script=script.replace('d.forge_host_create.argtypes=[c.c_double,c.c_size_t];d.forge_host_create.restype=c.c_void_p','d.forge_product_create.argtypes=[c.c_double,c.c_uint,c.c_void_p,c.c_size_t];d.forge_product_create.restype=c.c_void_p')
+        script=script.replace('h=d.forge_host_create(rate,256)','blob=bytes.fromhex(graph);h=d.forge_product_create(rate,256,blob,len(blob))')
+        script=script.replace('forge_host_destroy','forge_product_destroy').replace('forge_host_process64','forge_product_process64')
+        # Align the wet render using actual native latency, padding the input
+        # with zeros and retaining precisely the original dry length.
+        script=script.replace('    for i in range(0,n,256):',"    d.forge_product_latency.argtypes=[c.c_void_p];d.forge_product_latency.restype=c.c_uint\n    latency=d.forge_product_latency(h)\n    if latency>16384:raise RuntimeError('Unsupported Unified latency')\n    l.extend([0.]*latency);r.extend([0.]*latency)\n    for i in range(0,n+latency,256):")
+        script=script.replace('count=min(256,n-i);','count=min(256,n+latency-i);')
+        script=script.replace('finally:d.forge_product_destroy(h)','finally:d.forge_product_destroy(h)\nl=l[:n];r=r[:n];wetL=wetL[latency:latency+n];wetR=wetR[latency:latency+n]')
+        script=script.replace("'source':'local WAV'", "'latency_samples':latency,'latency_compensated':True,'tail_retained':False,'source':'local WAV'")
+    elif signal:
         script=script.replace('binary,destination,params,input_file=sys.argv[1:]','binary,destination,params,input_file,graph=sys.argv[1:]')
         script=script.replace('d.forge_host_create.argtypes=[c.c_double,c.c_size_t];d.forge_host_create.restype=c.c_void_p','d.forge_signal_capsule_create.argtypes=[c.c_double,c.c_size_t,c.c_void_p,c.c_size_t];d.forge_signal_capsule_create.restype=c.c_void_p')
         script=script.replace('h=d.forge_host_create(rate,256)','blob=bytes.fromhex(graph);h=d.forge_signal_capsule_create(rate,256,blob,len(blob))')
@@ -199,11 +216,11 @@ def audition(session,destination,input_file=None,*,values=None,instant=False):
         script=script.replace('forge_host_destroy','forge_instant_destroy').replace('forge_host_process64','forge_instant_process64')
     try:
         r=run_hidden([worker_python(),'-I','-c',script,str(binary),str(dest),
-                          json.dumps(snapshot),str(Path(input_file).resolve()) if input_file else '']+([graph] if signal else [json.dumps(graph)] if instant else []),
+                          json.dumps(snapshot),str(Path(input_file).resolve()) if input_file else '']+([graph] if signal or unified else [json.dumps(graph)] if instant else []),
                           capture_output=True,text=True,timeout=45)
         if r.returncode:raise RuntimeError(r.stderr[-3000:])
         result=json.loads(r.stdout)
-        result['runtime']='bundled-signal' if signal else 'bundled-instant' if instant else 'qualified-generated'
+        result['runtime']='bundled-unified' if unified else 'bundled-signal' if signal else 'bundled-instant' if instant else 'qualified-generated'
         (dest/'ab-report.json').write_bytes(encode(result))
         return result
     except Exception:

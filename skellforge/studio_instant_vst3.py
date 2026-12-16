@@ -17,6 +17,7 @@ from .factory_live_prompt import compile_prompt
 from .factory_instant_pack import encode
 from .factory_qualify import run_hidden
 from .studio_native import pe64,compatible
+from .visual_layout_abi import export_resource,RESOURCE,ABI,layout_scope
 
 VARIANT='instant-vst3-dev'
 KIT_FILES=('adapter.vst3','moduleinfotool.exe','validator.exe','LICENSE-Steinberg.txt')
@@ -44,6 +45,7 @@ def verify_kit(root):
     m=json.loads((root/'native-kit.json').read_text(encoding='utf-8'))
     if m.get('schema')!=1 or m.get('abi') not in ('SKFGPK01','SKFGPK01+SKFGSG01','SKFGPK01+SKFGSG01+SKFGUP01') or set(m.get('files',{}))!=set(KIT_FILES):
         raise ValueError('Unexpected Instant native kit')
+    layout_scope(m)
     for name in KIT_FILES:
         p=root/name
         if not p.is_file() or p.is_symlink() or digest(p.read_bytes())!=m['files'][name]:
@@ -76,10 +78,11 @@ def check_metadata(doc,name,m):
         {(c.get('Category'),str(c.get('CID','')).upper(),c.get('Name')) for c in classes}!=expected):
         raise ValueError('Actual registered classes do not match exported product')
 
-def export(session,dest):
+def export(session,dest,*,layout=None):
     if sys.platform!='win32':raise ValueError('Instant VST3 export requires Windows x64')
     kit=kit_root();km=verify_kit(kit)
     m,spec,pack=graph_contract(session)
+    visual=export_resource(layout,m,session.spec["product_uuid"],pack,km) if layout is not None else None
     signal=pack[:8]==b'SKFGSG01'
     unified=pack[:8]==b'SKFGUP01'
     if unified and km['abi']!='SKFGPK01+SKFGSG01+SKFGUP01':raise ValueError('Installed native kit does not support unified products')
@@ -96,6 +99,7 @@ def export(session,dest):
         shutil.copy2(kit/'adapter.vst3',binary)
         if digest(binary.read_bytes())!=km['files']['adapter.vst3']:raise ValueError('Copied adapter differs')
         (res/'instant.skellgraph').write_bytes(pack)
+        if visual is not None:(res/RESOURCE).write_bytes(visual)
         metadata=res/'moduleinfo.json'
         # Use installed, hash-checked tools only. Windows system DLLs and
         # the private Studio runtime are the only extra PATH entries.
@@ -116,6 +120,7 @@ def export(session,dest):
                 'native_commit':km['native_commit'],'adapter_sha256':km['files']['adapter.vst3'],
                 'official_validator':'passed','physical_fl_studio':'NOT_RUN','release_qualified':False,
                 'files':{k:digest(v) for k,v in content.items()}}
+        if visual is not None:report['visual_layout']={'abi':visual[:8].decode('ascii'),'sha256':digest(visual),'native_ui_capture':'NOT_RUN'}
         content.update({'generated-contract.json':json.dumps(m,indent=2).encode(),'project.json':json.dumps(spec,indent=2).encode(),
                         'studio.forgepreset':session.preset(),'qualification.json':json.dumps(report,indent=2).encode(),
                         'LICENSE-Steinberg.txt':(kit/'LICENSE-Steinberg.txt').read_bytes()})

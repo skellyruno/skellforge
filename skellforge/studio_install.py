@@ -92,7 +92,7 @@ def setup(source,smoke=False):
             create_shortcut(installed,root/'shortcuts')
             # No developer toolchain on PATH during the installed launch.
             env=dict(os.environ,PATH=str(Path(os.environ['SystemRoot'])/'System32'))
-            subprocess.run([str(installed/'SkellForge Studio.exe'),'--instant-smoke'],env=env,check=True,timeout=90,cwd=installed)
+            subprocess.run([str(installed/'SkellForge Studio.exe'),'--instant-smoke'],env=env,check=True,timeout=180,cwd=installed)
         return
     import tkinter as tk
     from tkinter import messagebox

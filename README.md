@@ -128,3 +128,7 @@ Run the tests:
 ```sh
 python -m unittest discover -s tests -v
 ```
+
+### Dependency readiness and read-only integrations
+
+`python -m skellforge doctor --juce-path C:/JUCE --core-path C:/src/skellcore-vst-template` checks local source structure and build-tool prerequisites. With no paths, it reports the pinned FetchContent revisions. This is not an authentication, revision-integrity or build guarantee. `doctor` does not download dependencies. See [Signal view](docs/SIGNAL_VIEW.md) and the opt-in [Relay bridge](docs/SKELL_RELAY_BRIDGE.md).

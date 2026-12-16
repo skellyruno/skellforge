@@ -13,6 +13,8 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from .studio_workbench import Session,audition,VOCAL_PRODUCT
 from .factory_signal_plugin import SignalSession
+from .factory_unified_product import Product
+from .studio_unified import open_source
 from .factory_signal_design import design,EXAMPLE,control_hints
 
 BG = "#090b0b"
@@ -40,7 +42,7 @@ class StudioApp:
         self.latest_audio=None
         self._setup_styles()
         self._render_shell()
-        self.root.after(100,self._poll)
+        self.poll_id=self.root.after(100,self._poll)
         self.root.protocol("WM_DELETE_WINDOW",self._close)
 
     def _setup_styles(self):
@@ -48,7 +50,7 @@ class StudioApp:
         style.theme_use("clam")
         style.configure("Dark.TNotebook", background=BG, borderwidth=0, bordercolor=LINE, lightcolor=LINE, darkcolor=LINE)
         style.configure("Dark.TNotebook.Tab", background=RAISED, foreground=MUTED,
-                        padding=(16, 10), bordercolor=LINE, lightcolor=LINE, darkcolor=LINE, font=("Segoe UI", 10, "bold"))
+                        padding=(10, 9), bordercolor=LINE, lightcolor=LINE, darkcolor=LINE, font=("Segoe UI", 10, "bold"))
         style.map("Dark.TNotebook.Tab", background=[("selected", PANEL)],
                   foreground=[("selected", GREEN)])
         style.configure("Forge.TCombobox", fieldbackground=RAISED, background=RAISED,
@@ -97,12 +99,14 @@ class StudioApp:
         self.status.pack(side="bottom",fill="x",padx=22,pady=(5,12))
         self.tabs=ttk.Notebook(self.root,style="Dark.TNotebook");self.tabs.pack(fill="both",expand=True,padx=20,pady=4)
         self.design=tk.Frame(self.tabs,bg=BG);self.build_tab=tk.Frame(self.tabs,bg=BG);self.audio=tk.Frame(self.tabs,bg=BG)
-        for tab,title in ((self.design,"01  DESIGN"),(self.build_tab,"02  BUILD / OPTIMIZE"),(self.audio,"03  AUDITION / EXPORT")):
+        for tab,title in ((self.design,"DESIGN"),(self.build_tab,"BUILD"),(self.audio,"AUDITION / EXPORT")):
             self.tabs.add(tab,text=title)
         design_bar=tk.Frame(self.design,bg=BG);design_bar.pack(fill="x",padx=8,pady=4)
         self.summary=self.label(design_bar,"Create a project from your prompt.",color=MUTED,size=11)
         self.summary.pack(side="left",padx=6,pady=8)
         self.button(design_bar,"SAVE PROJECT",self.export,color=RAISED,fg=GREEN).pack(side="right",padx=6)
+        from .studio_wizard import show_circuit
+        self.button(design_bar,"CIRCUIT",lambda:show_circuit(self),color=RAISED,fg=WHITE).pack(side="right",padx=6)
         shell=tk.Frame(self.design,bg=BG);shell.pack(fill="both",expand=True)
         self.canvas=tk.Canvas(shell,bg=BG,highlightthickness=0);self.canvas.pack(side="left",fill="both",expand=True)
         scroll=ttk.Scrollbar(shell,orient="vertical",command=self.canvas.yview,style="Forge.Vertical.TScrollbar");scroll.pack(side="right",fill="y")
@@ -133,9 +137,26 @@ class StudioApp:
         self.audio_result.pack(fill="both",expand=True,padx=16,pady=(0,12))
         from .studio_visual import VisualWorkspace,GraphWorkspace
         self.visual_tab=tk.Frame(self.tabs,bg=BG);self.graph_tab=tk.Frame(self.tabs,bg=BG)
-        self.tabs.add(self.visual_tab,text="04  UI DESIGN");self.tabs.add(self.graph_tab,text="05  DSP GRAPH")
+        self.tabs.add(self.visual_tab,text="UI DESIGN");self.tabs.add(self.graph_tab,text="DSP GRAPH")
         self.visual=VisualWorkspace(self,self.visual_tab);self.graph=GraphWorkspace(self,self.graph_tab)
-        self.tabs.bind("<<NotebookTabChanged>>",lambda e:self.visual.sync(self.session))
+        from .studio_zip_import import ImportWorkspace
+        self.import_tab=tk.Frame(self.tabs,bg=BG)
+        self.tabs.add(self.import_tab,text="IMPORT / LAB")
+        self.import_workspace=ImportWorkspace(self,self.import_tab)
+        from .studio_home import HomeWorkspace
+        self.home_tab=tk.Frame(self.tabs,bg=BG)
+        self.tabs.insert(0,self.home_tab,text="HOME")
+        self.home=HomeWorkspace(self,self.home_tab)
+        def tab_changed(event=None):
+            home=self.tabs.select()==str(self.home_tab)
+            if home:
+                bar.pack_forget();tools.pack_forget();self.home.sync()
+            else:
+                if not bar.winfo_manager():bar.pack(fill="x",padx=20,pady=(0,8),before=self.tabs)
+                if not tools.winfo_manager():tools.pack(fill="x",padx=20,pady=(0,6),before=self.tabs)
+                self.visual.sync(self.session)
+        self.tabs.bind("<<NotebookTabChanged>>",tab_changed)
+        self.tabs.select(self.home_tab);tab_changed()
 
 
 
@@ -159,8 +180,10 @@ class StudioApp:
             if self.session and not verified and self.session.prompt==prompt:
                 self.notify("This prompt is already open; adjust controls or export.");return
             if self.session and not messagebox.askyesno("New project","Replace this in-memory project? Export first to retain it.",parent=self.root):return
+            unified=Product.from_description(prompt.split(':',1)[1].strip()) if prompt.lower().startswith('unified:') else None
+            if unified and len(unified.graph['stages'])>4:raise ValueError('Unified Studio supports up to four stages')
             plan=design(prompt) if prompt.lower().startswith('design:') else None
-            session=plan.session() if plan else SignalSession(prompt.split(':',1)[1].strip()) if prompt.lower().startswith('equation:') else Session(prompt,product)
+            session=unified if unified else plan.session() if plan else SignalSession(prompt.split(':',1)[1].strip()) if prompt.lower().startswith('equation:') else Session(prompt,product)
             self.stop_audio();self.latest_audio=None;self.session=session
             if verified:self.prompt.delete(0,"end");self.prompt.insert(0,prompt)
             self.draw_modules();self.tabs.select(self.design)
@@ -175,13 +198,14 @@ class StudioApp:
         if not path:return
         try:
             import zipfile
+            if Path(path).stat().st_size>21_000_000:raise ValueError('Oversize project archive')
             with zipfile.ZipFile(path) as z:
-                visual='visual-layout.json' in z.namelist();signal='signal-session.json' in z.namelist()
+                visual='visual-layout.json' in z.namelist()
             layout=None
             if visual:
                 from .studio_visual import open_visual
                 session,layout=open_visual(path)
-            else:session=SignalSession.open(path) if signal else Session.open(path)
+            else:session=open_source(path)
             if self.session and not messagebox.askyesno("Open project","Replace this in-memory project?",parent=self.root):return
             self.stop_audio();self.latest_audio=None;self.session=session
             self.prompt.delete(0,"end");self.prompt.insert(0,session.prompt)
@@ -203,14 +227,15 @@ class StudioApp:
         for col in range(3):self.modules.columnconfigure(col,weight=0,uniform="",minsize=0)
         m=self.session.manifest
         signal=isinstance(self.session,SignalSession)
-        self.summary.configure(text=f"{m['program_registers']} instructions / 4 live controls / ORIGINAL SIGNAL" if signal else f"{len(m['chain'])} stages   /   {len(m['parameters'])} live controls   /   {m['variant']}")
+        unified=isinstance(self.session,Product)
+        self.summary.configure(text=f"{m['program_registers']} instructions / 4 live controls / ORIGINAL SIGNAL" if signal else f"{len(self.session.graph['stages'])} stages / {len(m['parameters'])} controls / {m['latency_samples']} samples latency / UNIFIED" if unified else f"{len(m['chain'])} stages   /   {len(m['parameters'])} live controls   /   {m['variant']}")
         lookup={p['id']:p for p in m['parameters']}
         hints=control_hints(self.session.spec['source']) if signal else {}
         if signal:
             from .studio_visual import signal_hints
             hints.update(signal_hints(self.session))
         used=set(self.session.program[16+i*12+3] for i in range(self.session.program[8]) if self.session.program[16+i*12]==2) if signal else set()
-        modules=[{'family':'SIGNAL PROGRAM','source':'original equation','controls':[{'id':p['id'],'label':p['label']} for p in m['parameters']]}] if signal else m['editor_contract']['module_order']
+        modules=[{'family':'SIGNAL PROGRAM','source':'original equation','controls':[{'id':p['id'],'label':p['label']} for p in m['parameters']]}] if signal else [{'family':s.kind,'source':s.key,'controls':[{'id':p['id'],'label':'Mix' if p['slot']==4 else 'P'+str(p['slot'])} for p in m['parameters'] if p['stage']==s.key]} for s in self.session.graph['stages']] if unified else m['editor_contract']['module_order']
         for i,module in enumerate(modules):
             panel=tk.Frame(self.modules,bg=PANEL,highlightthickness=1,highlightbackground=LINE)
             panel.grid(row=i//3,column=i%3,columnspan=3 if signal else 1,sticky="nsew",padx=6,pady=5)
@@ -235,7 +260,7 @@ class StudioApp:
                 def changed(v,p=p,value=value,hint=hint):
                     n=float(v);self.session.set(p['id'],n)
                     lo,hi=p['minimum'],p['maximum']
-                    physical=lo*(hi/lo)**n if p['logarithmic'] else lo+(hi-lo)*n
+                    physical=lo*(hi/lo)**n if p.get('logarithmic',False) else lo+(hi-lo)*n
                     if hint:
                         _,lo,hi,unit=hint;display=f"{lo+(hi-lo)*n:.2f} {unit}"
                     elif p["unit"]=="Hz" and physical>=1000:display=f"{physical/1000:.2f} kHz"
@@ -245,7 +270,7 @@ class StudioApp:
                 scale=ttk.Scale(line,from_=0,to=1,orient="horizontal",style="Forge.Horizontal.TScale")
                 n=self.session.values[p['id']];scale.set(n);scale.configure(command=changed);scale.pack(side="left",fill="x",expand=True,padx=4);changed(n)
                 def reset(event,scale=scale,p=p,changed=changed):
-                    scale.set(p["normalized_default"]);changed(p["normalized_default"]);return "break"
+                    default=p.get("normalized_default",p.get("default"));scale.set(default);changed(default);return "break"
                 if active:scale.bind("<Double-Button-1>",reset)
                 else:scale.state(["disabled"]);value.configure(text="Reserved",fg=MUTED)
             self.label(panel,"",size=2).pack()
@@ -279,6 +304,7 @@ class StudioApp:
             snapshot=self.session.snapshot()
             self.tabs.select(self.build_tab);self.write(self.log,f"Signal optimization: {raw[8]} → {snapshot.program[8]} instructions. Comparing native audio...")
             self.start('signal-qa',lambda:qualify_signal(snapshot));return
+        if isinstance(self.session,Product):self.notify("Unified uses the bundled runtime and Instant VST3 validator; use Audition or Export VST3.");return
         session=self.session;dest=self.next_path("build")
         self.tabs.select(self.build_tab);self.write(self.log,"Compiling reviewed candidates and qualifying audio...")
         self.start("build",lambda:session.build(dest))
@@ -301,13 +327,14 @@ class StudioApp:
         if name:self.render(name)
     def render(self,input_file=None):
         if not self.session or self.busy:return
-        runtime="forge-signal.dll" if isinstance(self.session,SignalSession) else "forge-instant.dll"
-        instant=not self.session.report and (Path(__file__).resolve().parents[2]/"runtime"/runtime).is_file()
-        if not self.session.report and not instant:self.notify("Build and qualify this project first, or use the packaged Instant runtime.",True);return
+        runtime="forge-unified.dll" if isinstance(self.session,Product) else "forge-signal.dll" if isinstance(self.session,SignalSession) else "forge-instant.dll"
+        report=getattr(self.session,"report",None)
+        instant=not report and (Path(__file__).resolve().parents[2]/"runtime"/runtime).is_file()
+        if not report and not instant:self.notify("Build and qualify this project first, or use the packaged Instant runtime.",True);return
         folder=filedialog.askdirectory(title="Choose a folder for new dry/wet renders")
         if not folder:return
         import uuid
-        dest=Path(folder)/("Forge-AB-"+uuid.uuid4().hex[:8]);session=self.session
+        dest=Path(folder)/("Forge-AB-"+uuid.uuid4().hex[:8]);session=self.session.snapshot() if isinstance(self.session,(Product,SignalSession)) else self.session
         snapshot=dict(session.values)
         self.start("audio",lambda:(dest,audition(session,dest,input_file,values=snapshot,instant=instant)))
     def export(self):
@@ -322,27 +349,41 @@ class StudioApp:
         if dest:
             try:self.session.export_instant(dest);self.notify('Exported compiler-free graph data; not a VST3 bundle.')
             except (ValueError,OSError) as exc:self.notify(str(exc),True)
-    def export_instant_vst3(self):
+    def export_instant_vst3(self,designed=False):
         if self.busy or not self.session:return
-        from .studio_instant_vst3 import kit_root,graph_contract,export
-        if sys.platform!="win32":self.notify("Instant VST3 export requires Windows x64.",True);return
+        from .studio_instant_vst3 import kit_root,graph_contract,export,verify_kit
+        from .visual_layout_abi import export_resource
+        if not designed and sys.platform!="win32":self.notify("Instant VST3 export requires Windows x64.",True);return
         if not (kit_root()/"native-kit.json").is_file():
             self.notify("This distribution has no qualified Instant VST3 kit. Advanced build remains available.",True);return
-        try:graph_contract(self.session)
-        except ValueError as exc:self.notify(str(exc),True);return
+        layout=None
+        try:
+            m,_,pack=graph_contract(self.session)
+            if designed:
+                from .studio_visual import validate_layout
+                self.visual.sync(self.session)
+                layout=validate_layout(self.visual.doc,self.session)
+                export_resource(layout,m,self.session.spec['product_uuid'],pack,verify_kit(kit_root()))
+        except (ValueError,OSError) as exc:self.notify(str(exc),True);return
+        if sys.platform!="win32":self.notify("Instant VST3 export requires Windows x64.",True);return
         dest=filedialog.asksaveasfilename(defaultextension=".zip",filetypes=[("Qualified VST3 ZIP","*.zip")])
         if not dest:return
         from .studio_workbench import Session
-        snapshot=self.session.snapshot() if isinstance(self.session,SignalSession) else Session(self.session.prompt,self.session.spec["product_uuid"])
+        snapshot=self.session.snapshot() if isinstance(self.session,(SignalSession,Product)) else Session(self.session.prompt,self.session.spec["product_uuid"])
         for id,value in self.session.values.items():snapshot.set(id,value)
+        if designed:
+            try:
+                sm,_,sp=graph_contract(snapshot)
+                export_resource(layout,sm,snapshot.spec["product_uuid"],sp,verify_kit(kit_root()))
+            except (ValueError,OSError) as exc:self.notify(str(exc),True);return
         self.tabs.select(self.build_tab)
         self.write(self.log,"Exporting the precompiled native adapter and running the bundled VST3 validator (no compiler)...")
-        self.start("native",lambda:export(snapshot,dest))
+        self.start("native",lambda:export(snapshot,dest,layout=layout))
     def build_native(self):
         if self.busy or not self.session:return
         from .studio_native import compatible,export,NATIVE_REV,SDK_REV
         if sys.platform!="win32":self.notify("Native compilation requires Windows x64.",True);return
-        if isinstance(self.session,SignalSession):self.notify('Signal programs use the compiler-free export path.',True);return
+        if isinstance(self.session,(SignalSession,Product)):self.notify('Signal and Unified programs use the compiler-free export path.',True);return
         if not compatible(self.session):self.notify("Custom native DEV supports 1–6 original EQ, compressor and saturation stages.",True);return
         native=filedialog.askdirectory(title="Select trusted SkellNative checkout "+NATIVE_REV[:8])
         if not native:return
@@ -360,7 +401,7 @@ class StudioApp:
         self.start("native",lambda:export(snapshot,native,sdk,dest))
     def export_native(self):
         if not self.session or self.busy:return
-        if isinstance(self.session,SignalSession):self.notify('Use Export VST3 for signal projects.',True);return
+        if isinstance(self.session,(SignalSession,Product)):self.notify('Use Export VST3 for Signal and Unified projects.',True);return
         source=filedialog.askopenfilename(title="Select exact verified compact Live VST3 ZIP",filetypes=[("VST3 ZIP","*.zip")])
         if not source:return
         dest=filedialog.asksaveasfilename(defaultextension=".zip")
@@ -382,11 +423,11 @@ class StudioApp:
                 dest,report=result;self.latest_audio=dest;self.write(self.audio_result,str(dest)+"\n"+json.dumps(report,indent=2))
                 self.notify("Dry and wet WAV rendered locally. Open them in your audio player.")
             else:self.write(self.log,"ERROR: "+result);self.notify(result,True)
-        self.root.after(100,self._poll)
+        self.poll_id=self.root.after(100,self._poll)
     def _close(self):
         if self.busy:self.notify("Finish the local operation before closing.",True);return
         if self.session and not messagebox.askyesno("Close Studio","Close this in-memory project? Export it first to retain changes.",parent=self.root):return
-        self.stop_audio();self.work.cleanup();self.root.destroy()
+        self.root.after_cancel(self.poll_id);self.stop_audio();self.work.cleanup();self.root.destroy()
     def run(self):self.root.mainloop()
 
 def main():StudioApp().run()

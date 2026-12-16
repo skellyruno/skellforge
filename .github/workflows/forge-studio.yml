@@ -2,12 +2,17 @@ name: Forge Studio desktop qualification
 on:
   pull_request:
     paths:
-      - 'skellforge/studio_app.py'
+      - 'skellforge/**'
+      - 'dev/r14/tests/**'
       - 'skellforge/studio_workbench.py'
       - 'skellforge/studio_visual.py'
       - 'tests/test_studio_visual.py'
       - 'tests/test_studio_workbench.py'
       - 'tests/studio_gui_capture.py'
+      - 'tests/studio_home_gui.py'
+      - 'tests/studio_wizard_gui.py'
+      - 'tests/studio_appearance_gui.py'
+      - 'tests/generate_appearance_fixtures.py'
       - '.github/workflows/forge-studio.yml'
 concurrency:
   group: forge-studio-${{ github.event.pull_request.number }}
@@ -15,7 +20,7 @@ concurrency:
 jobs:
   studio:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
       - name: Provision required desktop test runtime if missing
@@ -31,6 +36,18 @@ jobs:
         run: |
           /usr/bin/python3 -m unittest discover -s tests -p test_studio_workbench.py -v
           /usr/bin/python3 -m unittest discover -s tests -p test_studio_visual.py -v
+      - name: Qualify consolidated source and behavioral models from synthetic fixtures
+        run: |
+          set -euo pipefail
+          command -v g++
+          command -v clang++
+          repo="$PWD"
+          fixture="$(mktemp -d)"
+          trap 'rm -rf "$fixture"' EXIT
+          export PYTHONPATH="$repo"
+          /usr/bin/python3 "$repo/dev/r14/tests/generate_fixtures.py" "$fixture"
+          cd "$fixture"
+          /usr/bin/python3 -m unittest discover -s "$repo/dev/r14/tests" -p 'test_*.py' -v
       - name: Preserve exact source for disconnected desktop QA
         if: success() || failure()
         uses: actions/upload-artifact@v7
@@ -41,6 +58,11 @@ jobs:
             !skellforge/**/__pycache__/**
             tests/test_studio_workbench.py
             tests/studio_gui_capture.py
+            tests/studio_home_gui.py
+            tests/studio_wizard_gui.py
+            tests/studio_appearance_gui.py
+            tests/generate_appearance_fixtures.py
+            dev/r14/tests/
           if-no-files-found: error
       - name: Actual desktop interaction and screenshot
         env:
@@ -49,6 +71,9 @@ jobs:
         run: |
           for py in /usr/bin/python3 python3; do
             if "$py" -c "import tkinter; from PIL import ImageGrab"; then
+              FORGE_HOME_CAPTURE=studio-home.png xvfb-run -a -s "-screen 0 1280x900x24" "$py" -m unittest discover -s tests -p studio_home_gui.py -v || exit $?
+              FORGE_WIZARD_CAPTURE=1 xvfb-run -a -s "-screen 0 1440x1000x24" "$py" -m unittest discover -s tests -p studio_wizard_gui.py -v || exit $?
+              FORGE_APPEARANCE_CAPTURE=1 xvfb-run -a -s "-screen 0 1440x1000x24" "$py" -m unittest discover -s tests -p studio_appearance_gui.py -v || exit $?
               exec xvfb-run -a -s "-screen 0 1280x900x24" "$py" -m unittest discover -s tests -p studio_gui_capture.py -v
             fi
           done

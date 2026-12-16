@@ -20,7 +20,7 @@ elif '--smoke' in sys.argv or '--instant-smoke' in sys.argv:
     from skellforge.studio_app import StudioApp
     from skellforge.studio_workbench import Session,audition
     from unittest.mock import patch
-    import tempfile,json
+    import tempfile,json,zipfile
     app=StudioApp()
     try:
         app.root.update();app.create();app.root.update()
@@ -48,6 +48,21 @@ elif '--smoke' in sys.argv or '--instant-smoke' in sys.argv:
             if '--instant-smoke' in sys.argv and (root/'native-kit/native-kit.json').is_file():
                 from skellforge.studio_instant_vst3 import export
                 result=export(app.session,p/'instant-vst3.zip')
+                from skellforge.studio_instant_vst3 import verify_kit
+                km=verify_kit(root/'native-kit')
+                if km.get('visual_layout_abi')=='SKFGUI01':
+                    # Export the exact edited and recalled layout, not an unrelated default.
+                    designed=export(app.session,p/'designed-vst3.zip',layout=layout)
+                    assert designed['official_validator']=='passed' and designed['visual_layout']['abi']=='SKFGUI01'
+                    with zipfile.ZipFile(p/'designed-vst3.zip') as z:
+                        from skellforge.visual_layout_abi import encode_layout
+                        from skellforge.studio_instant_vst3 import graph_contract
+                        m,_,pack=graph_contract(app.session)
+                        names=[n for n in z.namelist() if n.endswith('/visual.skellui')]
+                        assert len(names)==1 and z.read(names[0])==encode_layout(layout,m,app.session.spec['product_uuid'])
+                        assert z.read(names[0].replace('visual.skellui','instant.skellgraph'))==pack
+                        assert z.read('studio.forgepreset')==app.session.preset()
+                    print('PASS: packaged Studio designed VST3 export and real official validator',flush=True)
                 assert result['compiler_required'] is False and result['official_validator']=='passed'
             from skellforge.factory_signal_plugin import SignalSession
             from skellforge.factory_signal_design import EXAMPLE,design
@@ -71,11 +86,38 @@ elif '--smoke' in sys.argv or '--instant-smoke' in sys.argv:
             sr=audition(signal,p/'signal-ab',instant=True)
             assert sr['runtime']=='bundled-signal' and sr['difference_rms']>0
             signal.export(p/'signal.zip');assert SignalSession.open(p/'signal.zip').capsule()==signal.capsule()
+            # Exercise actual Unified authoring and latency-compensated native audition.
+            from skellforge.factory_unified_product import Product
+            app.prompt.delete(0,'end');app.prompt.insert(0,'Unified: spectral: reduce muddiness; signal: soft clip with drive 2')
+            with patch('skellforge.studio_app.messagebox.askyesno',return_value=True):app.create()
+            app.root.update();product=app.session
+            assert isinstance(product,Product) and len(product.values)==10
+            app.graph.move(-1)
+            u=audition(product,p/'unified-ab',instant=True)
+            assert u['runtime']=='bundled-unified' and u['latency_compensated'] and u['latency_samples']==512 and u['difference_rms']>0
+            save_visual(product,app.visual.doc,p/'unified-visual.zip')
+            restored,unified_layout=open_visual(p/'unified-visual.zip')
+            assert restored.instant_pack()==product.instant_pack() and restored.preset()==product.preset()
+            print('PASS actual Unified Studio authoring, native latency-compensated audition and visual recall',flush=True)
             if '--instant-smoke' in sys.argv and (root/'native-kit/native-kit.json').is_file():
                 from skellforge.studio_instant_vst3 import verify_kit,export
                 km=verify_kit(root/'native-kit')
                 if km['abi'] in ('SKFGPK01+SKFGSG01','SKFGPK01+SKFGSG01+SKFGUP01'):
                     report=export(signal,p/'signal-vst3.zip');assert report['official_validator']=='passed'
+                    if 'SKFGSG01' in km.get('visual_layout_graphs',[]):
+                        from skellforge.studio_visual import default_layout
+                        from skellforge.visual_layout_abi import encode_layout
+                        from skellforge.studio_instant_vst3 import graph_contract
+                        designed=default_layout(spectral)
+                        report=export(spectral,p/'spectral-designed.zip',layout=designed)
+                        assert report['official_validator']=='passed' and report['visual_layout']['abi']=='SKFGUI01'
+                        with zipfile.ZipFile(p/'spectral-designed.zip') as z:
+                            names=[n for n in z.namelist() if n.endswith('/visual.skellui')]
+                            m,_,pack=graph_contract(spectral)
+                            assert len(names)==1 and z.read(names[0])==encode_layout(designed,m,spectral.spec['product_uuid'])
+                            assert z.read(names[0].replace('visual.skellui','instant.skellgraph'))==pack
+                            assert z.read('studio.forgepreset')==spectral.preset()
+                        print('PASS: installed designed Signal export',flush=True)
                     if verify_kit(root/'native-kit').get('signal_ir_max',2)>=3:
                         report=export(echo,p/'echo-vst3.zip');assert report['official_validator']=='passed'
                     if verify_kit(root/'native-kit').get('signal_ir_max',2)>=4:
@@ -87,10 +129,25 @@ elif '--smoke' in sys.argv or '--instant-smoke' in sys.argv:
                         for id,value in zip(grasp.values,preset_bank('grasp_pro')['Dynamic Contrast']):grasp.set(id,value)
                         gr=audition(grasp,p/'grasp-pro-ab',instant=True);assert gr['difference_rms']>0
                         report=export(grasp,p/'grasp-pro-vst3.zip');assert report['official_validator']=='passed'
+                        if 'SKFGSG01' in km.get('visual_layout_graphs',[]):
+                            try:export(grasp,p/'grasp-custom.zip',layout=default_layout(grasp))
+                            except ValueError as exc:assert 'meter' in str(exc) and not (p/'grasp-custom.zip').exists()
+                            else:raise AssertionError('Protected meter layout accepted')
                 if km['abi']=='SKFGPK01+SKFGSG01+SKFGUP01':
                     from skellforge.factory_unified_product import Product
                     product=Product.from_description('spectral: reduce muddiness; signal: soft clip with drive 2')
                     report=export(product,p/'unified-vst3.zip');assert report['official_validator']=='passed'
+                    if 'SKFGUP01' in km.get('visual_layout_graphs',[]):
+                        designed=default_layout(product)
+                        report=export(product,p/'unified-designed.zip',layout=designed)
+                        assert report['official_validator']=='passed' and report['visual_layout']['abi']=='SKFGUI01'
+                        with zipfile.ZipFile(p/'unified-designed.zip') as z:
+                            names=[n for n in z.namelist() if n.endswith('/visual.skellui')]
+                            m,_,pack=graph_contract(product)
+                            assert len(names)==1 and z.read(names[0])==encode_layout(designed,m,product.spec['product_uuid'])
+                            assert z.read(names[0].replace('visual.skellui','instant.skellgraph'))==pack
+                            assert z.read('studio.forgepreset')==product.preset()
+                        print('PASS: installed designed Unified export',flush=True)
         with patch('skellforge.studio_app.messagebox.askyesno',return_value=True):
             app.create(True)
         app.root.update();assert len(app.session.values)==21
@@ -134,6 +191,10 @@ def main():
     subprocess.run(['cmake','-S',str(build/'signal'),'-B',str(build/'signal-build'),'-A','x64'],check=True,timeout=120)
     subprocess.run(['cmake','--build',str(build/'signal-build'),'--config','Release'],check=True,timeout=120)
     shutil.copy2(build/'signal-build'/'Release'/'forge-signal.dll',runtime/'forge-signal.dll')
+    subprocess.run([sys.executable,'-c','from skellforge.factory_unified_product import emit; import sys; emit(sys.argv[1])',str(build/'unified')],cwd=root,check=True,timeout=30)
+    subprocess.run(['cmake','-S',str(build/'unified'),'-B',str(build/'unified-build'),'-A','x64'],check=True,timeout=120)
+    subprocess.run(['cmake','--build',str(build/'unified-build'),'--config','Release'],check=True,timeout=120)
+    shutil.copy2(build/'unified-build'/'Release'/'forge-unified.dll',runtime/'forge-unified.dll')
     (build/'CMakeLists.txt').write_text('cmake_minimum_required(VERSION 3.20)\nproject(StudioLauncher LANGUAGES CXX)\nadd_executable(Studio WIN32 launcher.cpp)\ntarget_compile_features(Studio PRIVATE cxx_std_17)\nset_property(TARGET Studio PROPERTY MSVC_RUNTIME_LIBRARY MultiThreaded)\nadd_executable(Setup WIN32 launcher.cpp)\ntarget_compile_features(Setup PRIVATE cxx_std_17)\ntarget_compile_definitions(Setup PRIVATE FORGE_SETUP=1)\nset_property(TARGET Setup PROPERTY MSVC_RUNTIME_LIBRARY MultiThreaded)\n',encoding='utf-8')
     shutil.copy2(root/'tools'/'studio_launcher.cpp',build/'launcher.cpp')
     subprocess.run(['cmake','-S',str(build),'-B',str(build/'build'),'-A','x64'],check=True,timeout=120)
@@ -144,7 +205,7 @@ def main():
     result=json.loads((out/'smoke-result.json').read_text())
     if result!={'gui':'pass','compiled_dll':'pass','offline_ab':'pass','recall':'pass'}:raise RuntimeError('Incomplete smoke')
     kit_note=' Bundled Instant VST3 export requires no compiler.' if a.instant_kit else ' This package does not include the Instant VST3 kit.'
-    (out/'README.txt').write_text('Extract the entire folder. Open SkellForge Setup.exe for per-user installation, or open SkellForge Studio.exe for portable use. Python/Tk and Instant original EQ/compressor/saturation runtime included. Instant audition requires no compiler. Advanced generated DLL compilation requires installed Visual Studio C++ build tools and CMake. This is a DEV workbench; Custom native VST3 export needs the pinned SkellNative checkout and local complete Steinberg SDK. UI DESIGN allows bound knob/fader/label layout editing and visual ZIP recall; custom layout is not yet rendered by the native adapter. DSP GRAPH constructs serial native projects and opens catalog presets. Live device processing is not yet implemented.\n'+kit_note+'\n',encoding='utf-8')
+    (out/'README.txt').write_text('Extract the entire folder. Open SkellForge Setup.exe for per-user installation, or open SkellForge Studio.exe for portable use. Python/Tk and bundled generic, Signal and Unified runtimes included. Instant audition requires no compiler. Advanced generated DLL compilation requires installed Visual Studio C++ build tools and CMake. This is a DEV workbench; Custom native VST3 export needs the pinned SkellNative checkout and local complete Steinberg SDK. UI DESIGN allows bound knob/fader/label layout editing and visual ZIP recall; designed export requires a scope-qualified SKFGUI01 native kit. Expanded kits support generic, qualified Signal versions and Unified graph resources; Grasp Pro retains its original editor. Layout Kit is an offline graph/layout candidate. DSP GRAPH constructs generic and Unified serial drafts and opens catalog presets; structural changes create a new product identity. Live device processing is not yet implemented.\n'+kit_note+'\n',encoding='utf-8')
     entries={x.relative_to(out).as_posix():hashlib.sha256(x.read_bytes()).hexdigest() for x in out.rglob('*') if x.is_file() and '__pycache__' not in x.parts}
     (out/'package-sha256.json').write_text(json.dumps(entries,indent=2),encoding='utf-8')
     subprocess.run([str(setup),'--smoke'],check=True,timeout=260,cwd=out)

@@ -40,6 +40,16 @@ class Product:
                        'host_state_bytes':32+8*len(params)}
         self.manifest['state_fingerprint']=digest(json_bytes(self.manifest))
         self.values={p['id']:float(p['default']) for p in params}
+    @property
+    def prompt(self):
+        return 'Unified graph: '+' → '.join(s.key+' ('+s.kind+')' for s in self.graph['stages'])
+    def snapshot(self):
+        obj=Product(self.graph['stages'],self.product)
+        obj.restore(self.preset())
+        return obj
+    def export_instant(self,path):
+        with Path(path).open('xb') as stream:stream.write(self.instant_pack())
+        return Path(path)
     @classmethod
     def from_description(cls,description,product=None):
         return cls(design_graph(description)['stages'],product)
